@@ -15,6 +15,7 @@
       <p class="eyebrow">بازی واکنش دو نفره</p>
       <h1>چی‌چی‌<span>نی‌نی</span></h1>
       <p class="home-lead">چشم‌ها تیز، دست‌ها آماده!<br>کی زودتر واکنش نشون می‌ده؟</p>
+      <div class="player-names"><label><span>بازیکن ۱</span><input id="nameOne" maxlength="16" value="بازیکن اول" aria-label="نام بازیکن اول"></label><label><span>بازیکن ۲</span><input id="nameTwo" maxlength="16" value="بازیکن دوم" aria-label="نام بازیکن دوم"></label></div>
       <div class="round-picker">
         <label for="roundCount">تعداد دور بازی</label>
         <select id="roundCount"><option value="25" selected>۲۵ دور · بازی کامل</option></select>
@@ -25,7 +26,7 @@
         <div><span class="rule-icon">🥤</span><span>لیوان رنگی‌ات را بردار</span></div>
         <div><span class="rule-icon">⚡</span><span>اول دکمه را بزن</span></div>
       </div>
-      <p class="home-foot">۲ بازیکن · ۵ رنگ · کارت‌های بدون تکرار</p>
+      <button class="secondary-btn home-history-btn" id="historyToggle">🏆 تاریخچه مسابقات و برندگان</button><section class="history-panel hidden" id="historyPanel"><div class="history-head"><strong>تاریخچه محلی</strong><button id="clearHistory" class="history-clear">پاک کردن</button></div><div id="historyContent"></div></section><p class="home-foot">۲ بازیکن · ۵ رنگ · کارت‌های بدون تکرار</p>
     </section>
 
     <section class="screen game-screen hidden" id="gameScreen" aria-live="polite">
