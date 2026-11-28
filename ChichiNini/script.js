@@ -6,6 +6,26 @@
   const vertical = Array.from({length:25},(_,i)=>({id:i+26,path:`./images/vertical/card-${String(i+26).padStart(2,"0")}.jpg`,orientation:"vertical"}));
   const allCards = [...horizontal,...vertical];
   let deck=[], round=0, maxRounds=25, scores=[0,0], roundTimer=null, countdownTimer=null, currentWinner=null, roundState="idle", countdown=3;
+  const HISTORY_KEY="chichinini_match_history_v1", NAMES_KEY="chichinini_player_names_v1";
+  let playerNames=["بازیکن اول","بازیکن دوم"], roundWinners=[];
+  function loadHistory(){try{return JSON.parse(localStorage.getItem(HISTORY_KEY)||"[]");}catch{return [];}}
+  function saveHistory(list){try{localStorage.setItem(HISTORY_KEY,JSON.stringify(list));}catch{}}
+  function loadNames(){try{const n=JSON.parse(localStorage.getItem(NAMES_KEY)||"[]");if(Array.isArray(n)&&n.length===2)playerNames=n;}catch{}}
+  function saveNames(){try{localStorage.setItem(NAMES_KEY,JSON.stringify(playerNames));}catch{}}
+  function renderHistory(){
+    const host=$("historyContent");if(!host)return;const list=loadHistory();
+    if(!list.length){host.innerHTML='<div class="history-empty">هنوز مسابقه‌ای ثبت نشده است.</div>';return;}
+    host.innerHTML=list.slice(0,25).map(m=>{
+      const date=new Date(m.date);const dateText=date.toLocaleDateString("fa-IR")+" · "+date.toLocaleTimeString("fa-IR",{hour:"2-digit",minute:"2-digit"});
+      const winner=m.winner===-1?"مساوی":m.winner===0?m.names[0]:m.names[1];
+      return '<div class="history-item"><div>'+dateText+'<small>'+m.names[0]+' '+fa(m.scores[0])+' — '+fa(m.scores[1])+' '+m.names[1]+'</small></div><strong>'+winner+'</strong></div>';
+    }).join("");
+  }
+  function recordMatch(){
+    const winner=scores[0]===scores[1]?-1:(scores[0]>scores[1]?0:1);
+    const list=loadHistory();list.unshift({date:new Date().toISOString(),names:playerNames.slice(),scores:scores.slice(),winner,rounds:maxRounds,roundWinners:roundWinners.slice()});
+    saveHistory(list.slice(0,50));
+  }
   const show=(screen)=>{Object.values(screens).forEach(s=>s.classList.add("hidden"));screens[screen].classList.remove("hidden");};
   const fa=(n)=>new Intl.NumberFormat("fa-IR").format(n);
   function shuffle(items){const arr=items.slice();for(let i=arr.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[arr[i],arr[j]]=[arr[j],arr[i]];}return arr;}
@@ -34,7 +54,7 @@
   }
   function claim(player){
     if(roundState!=="active"||currentWinner!==null)return;
-    currentWinner=player;roundState="claimed";scores[player]++;
+    currentWinner=player;roundState="claimed";scores[player]++;roundWinners.push(player);
     $("claimOne").disabled=true;$("claimTwo").disabled=true;
     $("claimOne").classList.remove("active");$("claimTwo").classList.remove("active");
     const winnerZone=player===0?$("playerOneZone"):$("playerTwoZone");
@@ -55,8 +75,14 @@
     $("resultNote").textContent=`از ${fa(maxRounds)} دور، ${fa(scores[0])} دور برای بازیکن اول و ${fa(scores[1])} دور برای بازیکن دوم.`;
     show("result");
   }
-  function startGame(){maxRounds=parseInt($("roundCount").value,10)||25;round=0;scores=[0,0];preloadDeck();show("game");prepareRound();}
+  function startGame(){loadNames();playerNames=[$("nameOne").value.trim()||"بازیکن اول",$("nameTwo").value.trim()||"بازیکن دوم"];saveNames();$("playerOneZone").querySelector(".player-name").textContent=playerNames[0];$("playerTwoZone").querySelector(".player-name").textContent=playerNames[1];maxRounds=parseInt($("roundCount").value,10)||25;round=0;scores=[0,0];roundWinners=[];preloadDeck();show("game");prepareRound();}
   function returnHome(){clearInterval(countdownTimer);clearTimeout(roundTimer);roundState="idle";show("home");}
+  loadNames();$("nameOne").value=playerNames[0];$("nameTwo").value=playerNames[1];
+  $("nameOne").addEventListener("change",()=>{playerNames[0]=$("nameOne").value.trim()||"بازیکن اول";saveNames();});
+  $("nameTwo").addEventListener("change",()=>{playerNames[1]=$("nameTwo").value.trim()||"بازیکن دوم";saveNames();});
+  $("historyToggle").addEventListener("click",()=>{$("historyPanel").classList.toggle("hidden");renderHistory();});
+  $("clearHistory").addEventListener("click",()=>{if(confirm("تمام تاریخچه مسابقات این مرورگر پاک شود؟")){saveHistory([]);renderHistory();}});
+  renderHistory();
   $("startBtn").addEventListener("click",startGame);
   $("claimOne").addEventListener("click",()=>claim(0));$("claimTwo").addEventListener("click",()=>claim(1));
   $("quitBtn").addEventListener("click",()=>{if(confirm("از بازی خارج شوی؟ امتیازهای این مسابقه پاک می‌شوند."))returnHome();});
