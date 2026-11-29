@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="fa">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>TV Offline Player - Test</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;background:#000;color:#fff;font-family:Arial,sans-serif;overflow:hidden}
+#stage{width:100%;height:100%;display:flex;align-items:center;justify-content:center}
+#media{width:100%;height:100%;object-fit:contain;display:none}
+#status{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:5vw;color:#bbb;font-size:clamp(20px,3vw,42px)}
+#info{position:fixed;bottom:12px;left:12px;background:#0008;padding:8px 12px;border-radius:8px;font-size:14px;color:#ddd;opacity:0;transition:opacity .4s}
+body.show-info #info{opacity:1}
+</style>
+</head>
+<body>
+<div id="stage"><img id="media" alt=""><div id="status">در حال بارگذاری فهرست پخش…</div></div>
+<div id="info"></div>
+<script>
+const LIST_URL='./playlist.json';
+const img=document.getElementById('media'),statusEl=document.getElementById('status'),info=document.getElementById('info');
+let items=[],index=0,timer=null,seconds=15;
+function showStatus(t){statusEl.textContent=t;statusEl.style.display='flex';img.style.display='none'}
+function showInfo(){document.body.classList.add('show-info');clearTimeout(window.infoTimer);window.infoTimer=setTimeout(()=>document.body.classList.remove('show-info'),2500)}
+async function loadPlaylist(){
+ try{
+  const res=await fetch(LIST_URL+'?v='+Date.now(),{cache:'no-store'});
+  if(!res.ok)throw new Error('HTTP '+res.status);
+  const data=await res.json();items=(data.items||[]).filter(x=>x.file);
+  seconds=Math.max(2,Number(data.imageSeconds)||15);
+  if(!items.length){showStatus('فهرست پخش خالی است. فایل‌ها را در پوشه images قرار دهید و playlist.json را تکمیل کنید.');return}
+  index=0;playCurrent();
+ }catch(e){showStatus('خطا در خواندن فهرست پخش: '+e.message)}
+}
+function playCurrent(){
+ clearTimeout(timer);if(!items.length)return;
+ const item=items[index];info.textContent=(index+1)+' / '+items.length+' — '+item.file;
+ img.onload=()=>{statusEl.style.display='none';img.style.display='block';timer=setTimeout(next,seconds*1000)};
+ img.onerror=()=>{showStatus('تصویر بارگذاری نشد: '+item.file);timer=setTimeout(next,3000)};
+ img.src=item.file;
+}
+function next(){index=(index+1)%items.length;playCurrent()}
+function prev(){index=(index-1+items.length)%items.length;playCurrent()}
+document.addEventListener('keydown',e=>{if(['ArrowRight','ArrowDown','Enter',' '].includes(e.key)){e.preventDefault();next();showInfo()}else if(['ArrowLeft','ArrowUp'].includes(e.key)){e.preventDefault();prev();showInfo()}});
+document.addEventListener('click',()=>{next();showInfo()});
+loadPlaylist();
+</script>
+</body></html>
