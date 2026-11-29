@@ -59,7 +59,7 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .ready-tag{font-size:10px;font-weight:700;padding:4px 8px;border-radius:99px;background:#d9e8f6;color:#47708f}
 .player-two .ready-tag{background:#ffedc4;color:#96600b}
 .card-wrap{order:2;flex:1 1 0;min-height:0;min-width:0;width:100%;display:flex;align-items:center;justify-content:center;overflow:hidden;padding:1px}
-.round-card{display:block;object-fit:contain;max-height:100%;max-width:100%;border-radius:clamp(8px,1.7vw,15px);box-shadow:0 5px 20px rgba(15,30,50,.16);background:#fff;transition:opacity .18s;opacity:0}
+.round-card{display:block;object-fit:contain;max-height:100%;max-width:100%;border-radius:clamp(8px,1.7vw,15px);box-shadow:0 5px 20px rgba(15,30,50,.16);background:#fff;transition:opacity .18s;opacity:0}\n/* Rotate the upper player's card toward the person sitting at the top edge. The lower zone is already rotated for player two. */\n.player-one .round-card{transform:rotate(180deg)}
 .round-card.portrait{height:100%;width:auto;max-width:min(100%,calc(100dvh - 140px));max-height:100%}
 .round-card.landscape{width:auto;height:auto;max-width:100%;max-height:100%;object-fit:contain}
 .round-card.loaded{opacity:1}
