@@ -1,0 +1,8 @@
+{
+  "appId": "fa.dastchin.game",
+  "appName": "دست چین",
+  "webDir": "../ChichiNini",
+  "android": {
+    "backgroundColor": "#10243a"
+  }
+}
