@@ -1,0 +1,8 @@
+{
+  "imageSeconds": 15,
+  "items": [
+    { "file": "images/sample1.jpg" },
+    { "file": "images/sample2.jpg" },
+    { "file": "images/sample3.jpg" }
+  ]
+}
