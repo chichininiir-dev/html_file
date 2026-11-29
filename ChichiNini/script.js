@@ -7,7 +7,7 @@
   const allCards = [...horizontal,...vertical];
   let deck=[], round=0, maxRounds=25, scores=[0,0], roundTimer=null, countdownTimer=null, currentWinner=null, roundState="idle", countdown=3;
   const HISTORY_KEY="chichinini_match_history_v1", NAMES_KEY="chichinini_player_names_v1";
-  let playerNames=["بازیکن اول","بازیکن دوم"], roundWinners=[];
+  let playerNames=["بازیکن اول","بازیکن دوم"], roundWinners=[], matchRecorded=false;
   function loadHistory(){try{return JSON.parse(localStorage.getItem(HISTORY_KEY)||"[]");}catch{return [];}}
   function saveHistory(list){try{localStorage.setItem(HISTORY_KEY,JSON.stringify(list));}catch{}}
   function loadNames(){try{const n=JSON.parse(localStorage.getItem(NAMES_KEY)||"[]");if(Array.isArray(n)&&n.length===2)playerNames=n;}catch{}}
@@ -68,6 +68,7 @@
   }
   function showResults(){
     clearInterval(countdownTimer);clearTimeout(roundTimer);roundState="finished";
+    if(!matchRecorded){recordMatch();matchRecorded=true;}
     $("progressFill").style.width="100%";$("scoreOne").textContent=fa(scores[0]);$("scoreTwo").textContent=fa(scores[1]);
     if(scores[0]>scores[1]){$("winnerTitle").textContent="بازیکن اول قهرمان شد! 🥇";$("resultSubtitle").textContent="چه واکنش سریعی! تبریک به بازیکن اول.";}
     else if(scores[1]>scores[0]){$("winnerTitle").textContent="بازیکن دوم قهرمان شد! 🥇";$("resultSubtitle").textContent="بازیکن دوم این مسابقه را برد؛ عالی بود!";}
@@ -75,8 +76,8 @@
     $("resultNote").textContent=`از ${fa(maxRounds)} دور، ${fa(scores[0])} دور برای بازیکن اول و ${fa(scores[1])} دور برای بازیکن دوم.`;
     show("result");
   }
-  function startGame(){loadNames();playerNames=[$("nameOne").value.trim()||"بازیکن اول",$("nameTwo").value.trim()||"بازیکن دوم"];saveNames();$("playerOneZone").querySelector(".player-name").textContent=playerNames[0];$("playerTwoZone").querySelector(".player-name").textContent=playerNames[1];maxRounds=parseInt($("roundCount").value,10)||25;round=0;scores=[0,0];roundWinners=[];preloadDeck();show("game");prepareRound();}
-  function returnHome(){clearInterval(countdownTimer);clearTimeout(roundTimer);roundState="idle";show("home");}
+  function startGame(){loadNames();playerNames=[$("nameOne").value.trim()||"بازیکن اول",$("nameTwo").value.trim()||"بازیکن دوم"];saveNames();$("playerOneZone").querySelector(".player-name").textContent=playerNames[0];$("playerTwoZone").querySelector(".player-name").textContent=playerNames[1];maxRounds=parseInt($("roundCount").value,10)||25;round=0;scores=[0,0];roundWinners=[];matchRecorded=false;preloadDeck();show("game");prepareRound();}
+  function returnHome(){clearInterval(countdownTimer);clearTimeout(roundTimer);roundState="idle";show("home");renderHistory();}
   loadNames();$("nameOne").value=playerNames[0];$("nameTwo").value=playerNames[1];
   $("nameOne").addEventListener("change",()=>{playerNames[0]=$("nameOne").value.trim()||"بازیکن اول";saveNames();});
   $("nameTwo").addEventListener("change",()=>{playerNames[1]=$("nameTwo").value.trim()||"بازیکن دوم";saveNames();});
