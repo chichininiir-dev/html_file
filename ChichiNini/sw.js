@@ -1,6 +1,5 @@
-const CACHE_NAME = "dastchin-offline-v1";
+const CACHE_NAME = "dastchin-offline-v2";
 const ASSETS = [
-  "./",
   "./index.html",
   "./style.css",
   "./script.js",
