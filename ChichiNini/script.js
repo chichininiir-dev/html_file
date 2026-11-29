@@ -31,7 +31,7 @@
   function shuffle(items){const arr=items.slice();for(let i=arr.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[arr[i],arr[j]]=[arr[j],arr[i]];}return arr;}
   function preloadDeck(){deck=shuffle(allCards).slice(0,maxRounds);}
   function setRoundText(){ $("roundLabel").textContent=`دور ${fa(round+1)} از ${fa(maxRounds)}`; $("progressFill").style.width=`${(round/maxRounds)*100}%`; }
-  function resetCardImage(img,card){img.classList.remove("loaded","portrait","landscape");img.style.transform="none";img.src=card.path;img.onload=()=>{img.classList.add("loaded");img.classList.add(img.naturalWidth>=img.naturalHeight?"landscape":"portrait");};img.onerror=()=>{img.classList.remove("loaded");$("middleStatus").textContent="خطا در بارگذاری کارت";};}
+  function resetCardImage(img,card){img.classList.remove("loaded","portrait","landscape");img.style.transform="rotate(180deg)";img.src=card.path;img.onload=()=>{img.classList.add("loaded");img.classList.add(img.naturalWidth>=img.naturalHeight?"landscape":"portrait");};img.onerror=()=>{img.classList.remove("loaded");$("middleStatus").textContent="خطا در بارگذاری کارت";};}
   function prepareRound(){
     if(round>=maxRounds){showResults();return;}
     currentWinner=null;roundState="countdown";countdown=3;setRoundText();
