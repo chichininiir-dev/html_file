@@ -63,8 +63,8 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .round-card.portrait{height:100%;width:auto;max-width:min(100%,calc(100dvh - 140px));max-height:100%}
 .round-card.landscape{width:auto;height:auto;max-width:100%;max-height:100%;object-fit:contain}
 .round-card.loaded{opacity:1}
-.claim-btn{order:0;position:relative;left:auto;top:auto;transform:none;width:min(100%,460px);min-height:clamp(42px,6.4vh,58px);flex:0 0 auto;border:0;border-radius:14px;font-size:clamp(14px,3.8vw,17px);font-weight:900;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:9px;box-shadow:0 4px 0 rgba(0,0,0,.12);transition:transform .08s,filter .15s}
-.claim-btn:active:not(:disabled){transform:translateY(2px);box-shadow:0 2px 0 rgba(0,0,0,.12)}
+.claim-btn{order:0;position:relative;left:auto;top:auto;transform:rotate(180deg);width:min(100%,460px);min-height:clamp(42px,6.4vh,58px);flex:0 0 auto;border:0;border-radius:14px;font-size:clamp(14px,3.8vw,17px);font-weight:900;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:9px;box-shadow:0 4px 0 rgba(0,0,0,.12);transition:transform .08s,filter .15s}
+.claim-btn:active:not(:disabled){transform:rotate(180deg) translateY(2px);box-shadow:0 2px 0 rgba(0,0,0,.12)}
 .claim-one{background:#cde8ff;color:#14558c}
 .claim-two{background:#ffe5a6;color:#86530a}
 .claim-btn:disabled{opacity:.42;cursor:default;filter:grayscale(.25)}
