@@ -40,6 +40,20 @@ jobs:
         working-directory: android-app
         run: npx cap add android
 
+      - name: Prepare high-resolution app icon
+        run: |
+          python -m pip install Pillow
+          python - <<'PY'
+          from PIL import Image
+          im = Image.open("android-app/assets/icon.png").convert("RGBA")
+          im = im.resize((1024, 1024), Image.Resampling.LANCZOS)
+          im.save("android-app/assets/icon-only.png")
+          PY
+
+      - name: Generate Android launcher icons
+        working-directory: android-app
+        run: npx capacitor-assets generate --android
+
       - name: Sync game files into Android app
         working-directory: android-app
         run: npx cap sync android
