@@ -1,0 +1,13 @@
+{
+  "name": "دست چین",
+  "short_name": "دست چین",
+  "description": "بازی واکنش دو نفره دست چین",
+  "lang": "fa",
+  "dir": "rtl",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#10243a",
+  "theme_color": "#10243a"
+}
