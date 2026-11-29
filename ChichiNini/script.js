@@ -91,7 +91,7 @@
   $("fullscreenBtn").addEventListener("click",async()=>{try{if(!document.fullscreenElement)await document.documentElement.requestFullscreen();else await document.exitFullscreen();}catch{}});
   document.addEventListener("keydown",e=>{if(roundState!=="active")return;if(e.key==="1"||e.key==="ArrowUp")claim(0);if(e.key==="2"||e.key==="ArrowDown")claim(1);});
   // Register offline cache worker for installable/offline play.
-  if ("serviceWorker" in navigator) { window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {})); }
+  if ("serviceWorker" in navigator && !(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform())) { window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {})); }
   // Verify all local card URLs exist before showing a match; errors are visible instead of silently skipped.
   show("home");
 })();
