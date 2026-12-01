@@ -13,21 +13,25 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
-import android.widget.VideoView
+import androidx.media3.common.MediaItem as PlayerMediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import java.io.File
 
 class MainActivity : Activity() {
 
-    private data class MediaItem(val file: File, val isVideo: Boolean, val order: Int)
+    private data class MediaEntry(val file: File, val isVideo: Boolean, val order: Int)
 
     private lateinit var root: FrameLayout
     private val handler = Handler(Looper.getMainLooper())
     private val photoDurationMs = 2_000L
 
-    private var playlist: List<MediaItem> = emptyList()
+    private var playlist: List<MediaEntry> = emptyList()
     private var currentIndex = 0
-    private var currentVideo: VideoView? = null
-    private var currentImage: ImageView? = null
+    private var player: ExoPlayer? = null
+    private var playerView: PlayerView? = null
 
     private val photoAdvance = Runnable { nextItem() }
 
@@ -69,49 +73,67 @@ class MainActivity : Activity() {
         val images = imagesDir.listFiles()
             ?.filter { it.isFile && it.extension.lowercase() in listOf("jpg", "jpeg", "png", "webp") }
             ?.mapNotNull { file ->
-                file.nameWithoutExtension.toIntOrNull()?.let { MediaItem(file, false, it) }
+                file.nameWithoutExtension.toIntOrNull()?.let { MediaEntry(file, false, it) }
             }.orEmpty()
 
         val videos = videosDir.listFiles()
             ?.filter { it.isFile && it.extension.lowercase() in listOf("mp4", "m4v", "3gp", "mkv") }
             ?.mapNotNull { file ->
-                file.nameWithoutExtension.toIntOrNull()?.let { MediaItem(file, true, it) }
+                file.nameWithoutExtension.toIntOrNull()?.let { MediaEntry(file, true, it) }
             }.orEmpty()
 
         playlist = (images + videos).sortedWith(
-            compareBy<MediaItem> { it.order }.thenBy { it.isVideo }
+            compareBy<MediaEntry> { it.order }.thenBy { it.isVideo }
         )
+    }
+
+    private fun releasePlayer() {
+        playerView?.player = null
+        playerView = null
+        player?.release()
+        player = null
     }
 
     private fun showCurrentItem() {
         if (playlist.isEmpty()) return
 
         handler.removeCallbacks(photoAdvance)
-        currentVideo?.stopPlayback()
-        currentVideo = null
-        currentImage = null
+        releasePlayer()
         root.removeAllViews()
 
         val item = playlist[currentIndex]
         if (item.isVideo) {
-            val video = VideoView(this).apply {
+            val view = PlayerView(this).apply {
+                useController = false
+                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                setShutterBackgroundColor(Color.BLACK)
+                setSurfaceType(PlayerView.SURFACE_TYPE_TEXTURE_VIEW)
                 setBackgroundColor(Color.BLACK)
-                setOnCompletionListener { nextItem() }
-                setOnErrorListener { _, _, _ ->
-                    nextItem()
-                    true
-                }
             }
-            currentVideo = video
-            root.addView(video, FrameLayout.LayoutParams(
+            val exoPlayer = ExoPlayer.Builder(this).build()
+            playerView = view
+            player = exoPlayer
+            view.player = exoPlayer
+
+            root.addView(view, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             ))
-            video.setVideoURI(Uri.fromFile(item.file))
-            video.setOnPreparedListener { mediaPlayer ->
-                mediaPlayer.isLooping = false
-                video.start()
-            }
+
+            exoPlayer.addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_ENDED && player === exoPlayer) {
+                        nextItem()
+                    }
+                }
+
+                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                    if (player === exoPlayer) nextItem()
+                }
+            })
+            exoPlayer.setMediaItem(PlayerMediaItem.fromUri(Uri.fromFile(item.file)))
+            exoPlayer.prepare()
+            exoPlayer.playWhenReady = true
         } else {
             val image = ImageView(this).apply {
                 setBackgroundColor(Color.BLACK)
@@ -119,7 +141,6 @@ class MainActivity : Activity() {
                 setImageURI(Uri.fromFile(item.file))
                 contentDescription = item.file.name
             }
-            currentImage = image
             root.addView(image, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
@@ -173,8 +194,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         handler.removeCallbacks(photoAdvance)
-        currentVideo?.stopPlayback()
-        currentVideo = null
+        releasePlayer()
         super.onDestroy()
     }
 }
