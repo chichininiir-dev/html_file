@@ -74,7 +74,8 @@
     countdownTimer=setInterval(()=>{countdown--;if(countdown>0){$("countdownNumber").textContent=fa(countdown);}else{clearInterval(countdownTimer);beginRound();}},1000);
   }
   function beginRound(){
-    roundState="active";$("countdownOverlay").classList.add("hidden");\n    startGameMusic();
+    roundState="active";$("countdownOverlay").classList.add("hidden");
+    startGameMusic();
     $("claimOne").disabled=false;$("claimTwo").disabled=false;
     $("claimOne").classList.add("active");$("claimTwo").classList.add("active");
     $("middleStatus").textContent="شروع! سریع واکنش بده";
@@ -82,7 +83,8 @@
   }
   function claim(player){
     if(roundState!=="active"||currentWinner!==null)return;
-    currentWinner=player;roundState="claimed";scores[player]++;roundWinners.push(player);\n    receptionBell();
+    currentWinner=player;roundState="claimed";scores[player]++;roundWinners.push(player);
+    receptionBell();
     $("claimOne").disabled=true;$("claimTwo").disabled=true;
     $("claimOne").classList.remove("active");$("claimTwo").classList.remove("active");
     const winnerZone=player===0?$("playerOneZone"):$("playerTwoZone");
