@@ -300,6 +300,14 @@ class MainActivity : Activity() {
 
         val temporary = File(destination.parentFile, destination.name + ".downloading")
         val backup = File(destination.parentFile, destination.name + ".backup")
+
+        // Recover a previous good copy if the app was stopped during a replacement.
+        if (!destination.exists() && backup.exists()) {
+            backup.renameTo(destination)
+        } else if (destination.exists() && backup.exists()) {
+            backup.delete()
+        }
+
         try {
             if (connection.responseCode !in 200..299) {
                 throw IllegalStateException("دانلود ${destination.name} ناموفق بود: HTTP ${connection.responseCode}")
