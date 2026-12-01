@@ -1,21 +1,90 @@
-# TV Signage Android Player
+# TV Signage Player
 
-Starter project for a native Android TV signage player.
+Native Android TV signage player for Android 10–14 (API 29+). The app downloads media to app-private external storage and plays the local playlist, so playback continues when the network is unavailable.
 
-## Current prototype
-- Android 10+ (API 29 minimum)
-- Landscape, immersive fullscreen playback surface
-- Screen kept awake during playback
-- Three offline placeholder slides
-- Remote navigation: Right/Enter = next, Left = previous
-- Launcher and Android TV Leanback launcher entries
+## Current functionality
 
-## Open in Android Studio
-1. Install Android Studio on Windows.
-2. Download or clone this repository.
-3. In Android Studio, choose **Open** and select the `tv-signage-android` folder.
-4. Allow Android Studio to sync Gradle and install any requested Android SDK platform (API 35).
-5. If Gradle sync asks for a compatible Gradle version, use Gradle 8.9 with Android Gradle Plugin 8.7.3.
-6. Build > Build Bundle(s) / APK(s) > Build APK(s).
+- Full-screen landscape playback; keeps the TV screen awake.
+- Plays images and videos in one ordered playlist.
+- Images are shown for 2 seconds; videos advance when playback ends.
+- Uses AndroidX Media3 ExoPlayer for video playback and audio.
+- Reads a JSON manifest from the LAN server on startup and every 3 minutes.
+- Downloads new or changed media and removes files no longer present in a successfully processed manifest.
+- Verifies downloaded file size before replacing an existing copy.
+- Keeps the previous working file if a replacement download fails.
+- Starts by playing already-cached files; a server/network outage does not stop offline playback.
+- Remote: DPAD Right / Enter = next; DPAD Left = previous.
 
-This is an early scaffold. The first test uses colored offline placeholder slides; real image assets, timed playback, local media storage, and server sync are the next development steps.
+## Test server configuration
+
+The current test build points to:
+
+```
+http://172.29.80.64:8090
+```
+
+Change `SERVER_URL` in:
+
+`app/src/main/java/com/chichinini/tvplayer/MainActivity.kt`
+
+when the PC hosting the test server gets a different LAN IP address. The Android TV/emulator and PC must be on a network where they can reach each other. The Python test server must listen on `0.0.0.0:8090`, and Windows Firewall must allow inbound TCP port 8090.
+
+### Manifest endpoint
+
+`GET /manifest.json`
+
+Expected response:
+
+```json
+{
+  "success": true,
+  "files": [
+    {"path": "Images/1.jpg", "size": 125000, "modified": "2026-12-01T10:00:00"},
+    {"path": "Videos/2.mp4", "size": 25000000, "modified": "2026-12-01T10:05:00"}
+  ]
+}
+```
+
+Allowed paths and extensions:
+
+- `Images/<number>.(jpg|jpeg|png|webp)`
+- `Videos/<number>.(mp4|m4v|3gp|mkv)`
+
+Use numeric filenames. Playlist order is numeric across both folders; if two files have the same number, the image is played first.
+
+### Download endpoint
+
+`GET /file?path=Images/1.jpg`
+
+The server must return the raw file bytes with HTTP status 200. The `size` in the manifest must match the actual file size in bytes.
+
+## Local storage
+
+Files are stored under the app-specific directory:
+
+`Android/data/com.chichinini.tvplayer/files/TVSignage/`
+
+with `Images` and `Videos` subfolders. Android manages this app-specific location; no USB/SAF picker or broad storage permission is required.
+
+## Open and run in Android Studio
+
+1. Pull the latest `main` branch.
+2. Open the `tv-signage-android` folder (not the repository root) in Android Studio.
+3. Allow Gradle sync and install Android SDK Platform 35 if prompted.
+4. Select an Android TV emulator or connect a TV with USB debugging enabled.
+5. Start the Python LAN server on the PC.
+6. Run the `app` configuration.
+
+To build a debug APK: **Build → Build Bundle(s) / APK(s) → Build APK(s)**.
+
+The APK is normally generated at:
+
+`app/build/outputs/apk/debug/app-debug.apk`
+
+## Automated build
+
+GitHub Actions builds the debug APK on changes under `tv-signage-android/`. Open the repository's **Actions → Android TV APK** workflow and download the `tv-signage-debug-apk` artifact from a successful run.
+
+## Important test note
+
+The LAN IP above is only for the current local test server. Before deploying to branch TVs, replace it with the final HTTPS API address on the hosted domain and implement the server-side display authentication/configuration. Do not expose the temporary LAN test server to the public internet.
