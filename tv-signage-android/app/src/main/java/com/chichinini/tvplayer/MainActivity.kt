@@ -14,6 +14,8 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem as PlayerMediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -86,55 +88,75 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun releasePlayer() {
-        val oldPlayer = player
+    private fun getOrCreatePlayer(): ExoPlayer {
+        player?.let { return it }
+
+        val exoPlayer = ExoPlayer.Builder(this).build()
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+        exoPlayer.setAudioAttributes(audioAttributes, true)
+
+        exoPlayer.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED && player === exoPlayer) {
+                    nextItem()
+                }
+            }
+
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                if (player === exoPlayer) nextItem()
+            }
+        })
+
+        player = exoPlayer
+        return exoPlayer
+    }
+
+    private fun detachVideoOutput() {
         val oldTexture = videoTexture
-        if (oldPlayer != null && oldTexture != null) {
-            oldPlayer.clearVideoTextureView(oldTexture)
+        val currentPlayer = player
+        if (oldTexture != null && currentPlayer != null) {
+            currentPlayer.clearVideoTextureView(oldTexture)
         }
-        oldPlayer?.release()
-        player = null
         videoTexture = null
+    }
+
+    private fun releasePlayer() {
+        detachVideoOutput()
+        player?.release()
+        player = null
     }
 
     private fun showCurrentItem() {
         if (playlist.isEmpty()) return
 
         handler.removeCallbacks(photoAdvance)
-        releasePlayer()
+        detachVideoOutput()
         root.removeAllViews()
 
         val item = playlist[currentIndex]
         if (item.isVideo) {
-            // TextureView does not support background drawables on Android.
-            // The parent FrameLayout already provides the black background.
             val texture = TextureView(this)
-            val exoPlayer = ExoPlayer.Builder(this).build()
+            val exoPlayer = getOrCreatePlayer()
             videoTexture = texture
-            player = exoPlayer
 
             root.addView(texture, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             ))
 
-            exoPlayer.addListener(object : Player.Listener {
-                override fun onPlaybackStateChanged(playbackState: Int) {
-                    if (playbackState == Player.STATE_ENDED && player === exoPlayer) {
-                        nextItem()
-                    }
-                }
-
-                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                    if (player === exoPlayer) nextItem()
-                }
-            })
-
-            exoPlayer.setVideoTextureView(texture)
             exoPlayer.setMediaItem(PlayerMediaItem.fromUri(Uri.fromFile(item.file)))
+            exoPlayer.setVideoTextureView(texture)
             exoPlayer.prepare()
             exoPlayer.playWhenReady = true
         } else {
+            player?.let {
+                it.pause()
+                it.clearMediaItems()
+            }
+
             val image = ImageView(this).apply {
                 setBackgroundColor(Color.BLACK)
                 scaleType = ImageView.ScaleType.FIT_CENTER
