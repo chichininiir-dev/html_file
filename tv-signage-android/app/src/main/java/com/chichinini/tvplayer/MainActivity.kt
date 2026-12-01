@@ -106,9 +106,9 @@ class MainActivity : Activity() {
 
         val item = playlist[currentIndex]
         if (item.isVideo) {
-            val texture = TextureView(this).apply {
-                setBackgroundColor(Color.BLACK)
-            }
+            // TextureView does not support background drawables on Android.
+            // The parent FrameLayout already provides the black background.
+            val texture = TextureView(this)
             val exoPlayer = ExoPlayer.Builder(this).build()
             videoTexture = texture
             player = exoPlayer
