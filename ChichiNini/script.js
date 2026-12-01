@@ -47,7 +47,7 @@
     play();musicTimer=setInterval(play,390);
   }
   function receptionBell(){
-    stopMusic();const ctx=getAudio();if(!ctx)return;const now=ctx.currentTime;
+    const ctx=getAudio();if(!ctx)return;const now=ctx.currentTime;
     [1320,1760,2200].forEach((f,i)=>{const osc=ctx.createOscillator(),gain=ctx.createGain();osc.type="sine";osc.frequency.value=f;
       gain.gain.setValueAtTime(.0001,now);gain.gain.exponentialRampToValueAtTime(i===0?.12:.07,now+.008);gain.gain.exponentialRampToValueAtTime(.0001,now+1.15);
       osc.connect(gain);gain.connect(ctx.destination);osc.start(now);osc.stop(now+1.18);});
