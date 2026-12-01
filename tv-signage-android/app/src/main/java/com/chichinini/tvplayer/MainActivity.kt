@@ -1,9 +1,7 @@
 package com.chichinini.tvplayer
 
 import android.app.Activity
-import android.content.Intent
 import android.graphics.Color
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
@@ -16,41 +14,60 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
-import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.documentfile.provider.DocumentFile
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem as PlayerMediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : Activity() {
 
     private data class MediaEntry(val file: File, val isVideo: Boolean, val order: Int)
 
+    private data class RemoteFile(
+        val path: String,
+        val size: Long,
+        val modified: String
+    )
+
     private lateinit var root: FrameLayout
     private val handler = Handler(Looper.getMainLooper())
     private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val syncInProgress = AtomicBoolean(false)
     private val photoDurationMs = 2_000L
+    private val syncIntervalMs = 3 * 60 * 1000L
     private val prefs by lazy { getSharedPreferences("tv_signage_settings", MODE_PRIVATE) }
 
     private var playlist: List<MediaEntry> = emptyList()
     private var currentIndex = 0
     private var player: ExoPlayer? = null
     private var videoTexture: TextureView? = null
-    private var isImporting = false
+    private var hasShownFirstContent = false
 
     private val photoAdvance = Runnable { nextItem() }
+    private val periodicSync = object : Runnable {
+        override fun run() {
+            syncFromServer(showStatus = false)
+            handler.postDelayed(this, syncIntervalMs)
+        }
+    }
 
     companion object {
-        private const val REQUEST_USB_FOLDER = 4102
-        private const val PREF_USB_TREE_URI = "usb_tree_uri"
+        private const val SERVER_URL = "http://172.29.80.64:8090"
         private const val IMAGE_EXTENSIONS = "jpg jpeg png webp"
         private const val VIDEO_EXTENSIONS = "mp4 m4v 3gp mkv"
+        private const val PREF_REMOTE_METADATA = "remote_file_metadata"
+        private const val CONNECT_TIMEOUT_MS = 12_000
+        private const val READ_TIMEOUT_MS = 60_000
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -75,21 +92,29 @@ class MainActivity : Activity() {
         setContentView(root)
 
         loadPlaylist()
-        val savedTree = prefs.getString(PREF_USB_TREE_URI, null)
-        if (!savedTree.isNullOrBlank()) {
-            if (playlist.isNotEmpty()) showCurrentItem() else showMessage("در حال بررسی فلش و آماده‌سازی محتوا...")
-            importFromUsb(Uri.parse(savedTree), automatic = true)
-        } else if (playlist.isNotEmpty()) {
+        if (playlist.isNotEmpty()) {
             showCurrentItem()
+            hasShownFirstContent = true
         } else {
-            showUsbPrompt("برای شروع، فلش حاوی پوشه TVSignage را متصل و انتخاب کنید.")
-            handler.postDelayed({ if (!isFinishing && prefs.getString(PREF_USB_TREE_URI, null).isNullOrBlank()) openUsbFolderPicker() }, 900)
+            showMessage("در حال اتصال به سرور و دریافت محتوا...")
         }
+
+        syncFromServer(showStatus = true)
+        handler.postDelayed(periodicSync, syncIntervalMs)
+    }
+
+    private fun mediaRoot(): File {
+        val baseDir = getExternalFilesDir(null)
+            ?: throw IllegalStateException("حافظه داخلی برنامه در دسترس نیست")
+        return File(baseDir, "TVSignage")
     }
 
     private fun loadPlaylist() {
-        val baseDir = getExternalFilesDir(null) ?: return
-        val mediaDir = File(baseDir, "TVSignage")
+        val mediaDir = try {
+            mediaRoot()
+        } catch (_: Exception) {
+            return
+        }
         val imagesDir = File(mediaDir, "Images")
         val videosDir = File(mediaDir, "Videos")
 
@@ -110,196 +135,190 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun openUsbFolderPicker() {
-        if (isFinishing || isImporting) return
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-            addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
-            addFlags(Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
-        }
-        try {
-            @Suppress("DEPRECATION")
-            startActivityForResult(intent, REQUEST_USB_FOLDER)
-        } catch (_: Exception) {
-            showUsbPrompt("امکان باز کردن انتخاب‌گر فایل وجود ندارد. از فایل‌منیجر تلویزیون استفاده کنید یا دستگاه دیگری را امتحان کنید.")
-        }
-    }
+    private fun syncFromServer(showStatus: Boolean) {
+        if (!syncInProgress.compareAndSet(false, true)) return
 
-    @Deprecated("Deprecated in Android, retained for broad Android TV compatibility")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != REQUEST_USB_FOLDER) return
-
-        val treeUri = if (resultCode == RESULT_OK) data?.data else null
-        if (treeUri == null) {
-            if (playlist.isNotEmpty()) showCurrentItem()
-            else showUsbPrompt("پوشه‌ای انتخاب نشد. فلش را متصل کنید و دوباره انتخاب پوشه فلش را بزنید.")
-            return
+        if (showStatus && playlist.isEmpty()) {
+            showMessage("در حال دریافت فهرست و فایل‌ها از سرور...")
         }
-
-        try {
-            val flags = data?.flags ?: 0
-            val takeFlags = flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-            contentResolver.takePersistableUriPermission(treeUri, takeFlags)
-            prefs.edit().putString(PREF_USB_TREE_URI, treeUri.toString()).apply()
-            importFromUsb(treeUri, automatic = false)
-        } catch (e: Exception) {
-            showUsbPrompt("دسترسی به فلش ذخیره نشد: ${e.localizedMessage ?: "خطای نامشخص"}")
-        }
-    }
-
-    private fun importFromUsb(treeUri: Uri, automatic: Boolean) {
-        if (isImporting) return
-        isImporting = true
-        handler.removeCallbacks(photoAdvance)
-        showMessage("در حال بررسی و کپی فایل‌های فلش...")
 
         ioExecutor.execute {
+            var changed = false
+            var message = "همگام‌سازی با سرور انجام شد"
             try {
-                val selectedFolder = DocumentFile.fromTreeUri(this, treeUri)
-                    ?: throw IllegalStateException("پوشه انتخاب‌شده قابل دسترسی نیست")
-
-                val signageFolder = if (selectedFolder.name.equals("TVSignage", ignoreCase = true)) {
-                    selectedFolder
-                } else {
-                    selectedFolder.findFile("TVSignage") ?: selectedFolder
-                }
-
-                val imagesFolder = signageFolder.findFile("Images")
-                val videosFolder = signageFolder.findFile("Videos")
-                if (imagesFolder == null && videosFolder == null) {
-                    throw IllegalStateException("پوشه TVSignage یا پوشه‌های Images و Videos پیدا نشدند")
-                }
-
-                val targetBase = getExternalFilesDir(null)
-                    ?: throw IllegalStateException("حافظه داخلی برنامه در دسترس نیست")
-                val targetRoot = File(targetBase, "TVSignage")
-                val copied = (copyFolderContents(imagesFolder, File(targetRoot, "Images"), IMAGE_EXTENSIONS) +
-                    copyFolderContents(videosFolder, File(targetRoot, "Videos"), VIDEO_EXTENSIONS))
-
-                handler.post {
-                    isImporting = false
-                    loadPlaylist()
-                    if (playlist.isNotEmpty()) {
-                        currentIndex = 0
-                        showCurrentItem()
-                        showToastMessage(
-                            if (copied > 0) "$copied فایل جدید یا به‌روزشده وارد شد"
-                            else "فایل جدیدی برای کپی وجود نداشت"
-                        )
-                    } else {
-                        showUsbPrompt("فایلی با نام عددی مثل 1.jpg یا 1.mp4 پیدا نشد.")
-                    }
-                }
+                changed = performSync()
             } catch (e: Exception) {
-                handler.post {
-                    isImporting = false
+                message = "سرور در دسترس نیست؛ پخش محتوای ذخیره‌شده ادامه دارد"
+            } finally {
+                syncInProgress.set(false)
+            }
+
+            handler.post {
+                if (isFinishing || isDestroyed) return@post
+
+                if (changed) {
+                    val oldPath = playlist.getOrNull(currentIndex)?.file?.absolutePath
                     loadPlaylist()
                     if (playlist.isNotEmpty()) {
+                        val preservedIndex = playlist.indexOfFirst { it.file.absolutePath == oldPath }
+                        currentIndex = if (preservedIndex >= 0) preservedIndex else 0
                         showCurrentItem()
-                        showToastMessage("فلش در دسترس نیست؛ محتوای ذخیره‌شده پخش می‌شود")
+                        hasShownFirstContent = true
                     } else {
-                        val prefix = if (automatic) "فلش در دسترس نیست یا پوشه پیدا نشد." else "خطا در خواندن فلش."
-                        showUsbPrompt("$prefix ${e.localizedMessage ?: ""}")
+                        showMessage("هنوز محتوایی برای پخش روی سرور وجود ندارد")
                     }
+                } else if (playlist.isEmpty()) {
+                    showMessage("محتوایی برای پخش وجود ندارد؛ اتصال سرور را بررسی کنید")
                 }
+
+                if (showStatus) showToastMessage(message)
             }
         }
     }
 
-    private fun copyFolderContents(sourceFolder: DocumentFile?, destinationFolder: File, extensions: String): Int {
-        if (sourceFolder == null || !sourceFolder.isDirectory) return 0
-        if (!destinationFolder.exists() && !destinationFolder.mkdirs()) {
-            throw IllegalStateException("ساخت پوشه مقصد ناموفق بود: ${destinationFolder.name}")
+    private fun performSync(): Boolean {
+        val manifestConnection = (URL("$SERVER_URL/manifest.json").openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = CONNECT_TIMEOUT_MS
+            readTimeout = READ_TIMEOUT_MS
+            setRequestProperty("Accept", "application/json")
         }
 
-        var copied = 0
-        val allowed = extensions.split(" ").toSet()
-        for (source in sourceFolder.listFiles()) {
-            if (!source.isFile) continue
-            val name = source.name ?: continue
-            val extension = name.substringAfterLast('.', "").lowercase()
-            if (extension !in allowed) continue
-            if (name.substringBeforeLast('.', "").toIntOrNull() == null) continue
+        val manifestText = try {
+            if (manifestConnection.responseCode !in 200..299) {
+                throw IllegalStateException("دریافت فهرست سرور ناموفق بود: HTTP ${manifestConnection.responseCode}")
+            }
+            manifestConnection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } finally {
+            manifestConnection.disconnect()
+        }
 
-            val destination = File(destinationFolder, name)
-            val sourceSize = source.length()
-            val sourceModified = source.lastModified()
-            val unchanged = destination.exists() &&
-                destination.length() == sourceSize &&
-                (sourceModified <= 0L || destination.lastModified() >= sourceModified)
-            if (unchanged) continue
+        val manifest = JSONObject(manifestText)
+        if (!manifest.optBoolean("success", false)) {
+            throw IllegalStateException("پاسخ سرور معتبر نیست")
+        }
 
-            val temporary = File(destinationFolder, "$name.importing")
-            try {
-                val input = contentResolver.openInputStream(source.uri)
-                    ?: throw IllegalStateException("خواندن فایل ممکن نیست: $name")
-                input.use { inputStream ->
-                    FileOutputStream(temporary).use { outputStream ->
-                        inputStream.copyTo(outputStream)
-                        outputStream.fd.sync()
-                    }
-                }
-                if (destination.exists() && !destination.delete()) {
-                    throw IllegalStateException("جایگزینی فایل ناموفق بود: $name")
-                }
-                if (!temporary.renameTo(destination)) {
-                    throw IllegalStateException("ذخیره فایل ناموفق بود: $name")
-                }
-                if (sourceModified > 0L) destination.setLastModified(sourceModified)
-                copied++
-            } finally {
-                if (temporary.exists()) temporary.delete()
+        val filesArray = manifest.optJSONArray("files")
+            ?: throw IllegalStateException("فهرست فایل‌های سرور وجود ندارد")
+
+        val remoteFiles = mutableListOf<RemoteFile>()
+        for (i in 0 until filesArray.length()) {
+            val item = filesArray.optJSONObject(i) ?: continue
+            val path = item.optString("path")
+            if (!isAllowedMediaPath(path)) continue
+            remoteFiles.add(
+                RemoteFile(
+                    path = path,
+                    size = item.optLong("size", -1L),
+                    modified = item.opt("modified")?.toString() ?: ""
+                )
+            )
+        }
+
+        val rootDir = mediaRoot()
+        if (!rootDir.exists() && !rootDir.mkdirs()) {
+            throw IllegalStateException("ساخت پوشه محتوای داخلی ناموفق بود")
+        }
+
+        val oldMetadata = JSONObject(prefs.getString(PREF_REMOTE_METADATA, "{}") ?: "{}")
+        val newMetadata = JSONObject()
+        var changed = false
+
+        for (remote in remoteFiles) {
+            val destination = safeLocalFile(rootDir, remote.path)
+            val oldEntry = oldMetadata.optJSONObject(remote.path)
+            val alreadyCurrent = destination.isFile &&
+                destination.length() == remote.size &&
+                oldEntry != null &&
+                oldEntry.optLong("size", -2L) == remote.size &&
+                oldEntry.optString("modified") == remote.modified
+
+            if (!alreadyCurrent) {
+                downloadRemoteFile(remote.path, destination)
+                changed = true
+            }
+
+            newMetadata.put(remote.path, JSONObject().apply {
+                put("size", remote.size)
+                put("modified", remote.modified)
+            })
+        }
+
+        // Only remove old local files after the complete manifest was read and every download succeeded.
+        val expectedPaths = remoteFiles.map { it.path }.toSet()
+        val localFiles = rootDir.walkTopDown().filter { it.isFile }.toList()
+        for (file in localFiles) {
+            val relative = rootDir.toPath().relativize(file.toPath()).toString().replace(File.separatorChar, '/')
+            if (isAllowedMediaPath(relative) && relative !in expectedPaths) {
+                if (file.delete()) changed = true
             }
         }
-        return copied
+
+        prefs.edit().putString(PREF_REMOTE_METADATA, newMetadata.toString()).apply()
+        return changed
     }
 
-    private fun showUsbPrompt(message: String) {
-        handler.removeCallbacks(photoAdvance)
-        detachVideoOutput()
-        player?.pause()
-        root.removeAllViews()
+    private fun isAllowedMediaPath(path: String): Boolean {
+        if (path.startsWith("/") || path.contains("..") || path.contains('\\')) return false
+        val parts = path.split('/')
+        if (parts.size != 2) return false
+        val folder = parts[0]
+        val name = parts[1]
+        if (name.isBlank()) return false
+        val extension = name.substringAfterLast('.', "").lowercase()
+        return when (folder) {
+            "Images" -> extension in IMAGE_EXTENSIONS.split(" ") &&
+                name.substringBeforeLast('.', "").toIntOrNull() != null
+            "Videos" -> extension in VIDEO_EXTENSIONS.split(" ") &&
+                name.substringBeforeLast('.', "").toIntOrNull() != null
+            else -> false
+        }
+    }
 
-        val panel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(36, 28, 36, 28)
+    private fun safeLocalFile(rootDir: File, relativePath: String): File {
+        val target = File(rootDir, relativePath)
+        val canonicalRoot = rootDir.canonicalFile
+        val canonicalTarget = target.canonicalFile
+        if (!canonicalTarget.path.startsWith(canonicalRoot.path + File.separator)) {
+            throw IllegalArgumentException("مسیر فایل نامعتبر است")
         }
-        val messageView = TextView(this).apply {
-            text = message
-            textSize = 22f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            textAlignment = View.TEXT_ALIGNMENT_CENTER
-            setPadding(12, 12, 12, 28)
+        val parent = canonicalTarget.parentFile
+            ?: throw IllegalArgumentException("مسیر پوشه نامعتبر است")
+        if (!parent.exists() && !parent.mkdirs()) {
+            throw IllegalStateException("ساخت پوشه ${parent.name} ناموفق بود")
         }
-        val button = TextView(this).apply {
-            text = "انتخاب پوشه فلش USB"
-            textSize = 21f
-            setTextColor(Color.WHITE)
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            isFocusable = true
-            isFocusableInTouchMode = true
-            setPadding(30, 18, 30, 18)
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(30, 105, 190))
-                cornerRadius = 14f
+        return canonicalTarget
+    }
+
+    private fun downloadRemoteFile(relativePath: String, destination: File) {
+        val encodedPath = URLEncoder.encode(relativePath, "UTF-8")
+        val connection = (URL("$SERVER_URL/file?path=$encodedPath").openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = CONNECT_TIMEOUT_MS
+            readTimeout = READ_TIMEOUT_MS
+        }
+
+        val temporary = File(destination.parentFile, destination.name + ".downloading")
+        try {
+            if (connection.responseCode !in 200..299) {
+                throw IllegalStateException("دانلود ${destination.name} ناموفق بود: HTTP ${connection.responseCode}")
             }
-            setOnClickListener { openUsbFolderPicker() }
+            connection.inputStream.use { input ->
+                FileOutputStream(temporary).use { output ->
+                    input.copyTo(output)
+                    output.fd.sync()
+                }
+            }
+            if (destination.exists() && !destination.delete()) {
+                throw IllegalStateException("جایگزینی فایل ${destination.name} ناموفق بود")
+            }
+            if (!temporary.renameTo(destination)) {
+                throw IllegalStateException("ذخیره فایل ${destination.name} ناموفق بود")
+            }
+        } finally {
+            connection.disconnect()
+            if (temporary.exists()) temporary.delete()
         }
-        panel.addView(messageView, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ))
-        panel.addView(button, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { gravity = Gravity.CENTER })
-        root.addView(panel, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
-        ))
-        button.requestFocus()
     }
 
     private fun getOrCreatePlayer(): ExoPlayer {
@@ -382,7 +401,7 @@ class MainActivity : Activity() {
             textSize = 24f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            text = message
+            this.text = message
         }
         root.addView(text, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
@@ -423,10 +442,6 @@ class MainActivity : Activity() {
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         when (keyCode) {
-            KeyEvent.KEYCODE_MENU -> {
-                openUsbFolderPicker()
-                return true
-            }
             KeyEvent.KEYCODE_DPAD_RIGHT,
             KeyEvent.KEYCODE_ENTER,
             KeyEvent.KEYCODE_MEDIA_NEXT -> {
@@ -444,6 +459,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         handler.removeCallbacks(photoAdvance)
+        handler.removeCallbacks(periodicSync)
         ioExecutor.shutdown()
         releasePlayer()
         super.onDestroy()
