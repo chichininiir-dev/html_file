@@ -1,5 +1,5 @@
 package com.chichinini.tvplayer
-
+import android.graphics.BitmapFactory
 import android.app.Activity
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -28,7 +28,7 @@ import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
-
+import android.util.Log
 class MainActivity : Activity() {
 
     private data class MediaEntry(val file: File, val isVideo: Boolean, val order: Int)
@@ -409,6 +409,8 @@ class MainActivity : Activity() {
                 setBackgroundColor(Color.BLACK)
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 setImageURI(Uri.fromFile(item.file))
+                val testBitmap = BitmapFactory.decodeFile(item.file.absolutePath)
+                Log.d("TV_TEST", "BITMAP=${testBitmap != null} WIDTH=${testBitmap?.width} HEIGHT=${testBitmap?.height}")
                 contentDescription = item.file.name
             }
             root.addView(image, FrameLayout.LayoutParams(
