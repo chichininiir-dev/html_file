@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.TextureView
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -16,8 +17,6 @@ import android.widget.TextView
 import androidx.media3.common.MediaItem as PlayerMediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
 import java.io.File
 
 class MainActivity : Activity() {
@@ -31,7 +30,7 @@ class MainActivity : Activity() {
     private var playlist: List<MediaEntry> = emptyList()
     private var currentIndex = 0
     private var player: ExoPlayer? = null
-    private var playerView: PlayerView? = null
+    private var videoTexture: TextureView? = null
 
     private val photoAdvance = Runnable { nextItem() }
 
@@ -88,10 +87,14 @@ class MainActivity : Activity() {
     }
 
     private fun releasePlayer() {
-        playerView?.player = null
-        playerView = null
-        player?.release()
+        val oldPlayer = player
+        val oldTexture = videoTexture
+        if (oldPlayer != null && oldTexture != null) {
+            oldPlayer.clearVideoTextureView(oldTexture)
+        }
+        oldPlayer?.release()
         player = null
+        videoTexture = null
     }
 
     private fun showCurrentItem() {
@@ -103,19 +106,14 @@ class MainActivity : Activity() {
 
         val item = playlist[currentIndex]
         if (item.isVideo) {
-            val view = PlayerView(this).apply {
-                useController = false
-                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                setShutterBackgroundColor(Color.BLACK)
-                setSurfaceType(PlayerView.SURFACE_TYPE_TEXTURE_VIEW)
+            val texture = TextureView(this).apply {
                 setBackgroundColor(Color.BLACK)
             }
             val exoPlayer = ExoPlayer.Builder(this).build()
-            playerView = view
+            videoTexture = texture
             player = exoPlayer
-            view.player = exoPlayer
 
-            root.addView(view, FrameLayout.LayoutParams(
+            root.addView(texture, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             ))
@@ -131,6 +129,8 @@ class MainActivity : Activity() {
                     if (player === exoPlayer) nextItem()
                 }
             })
+
+            exoPlayer.setVideoTextureView(texture)
             exoPlayer.setMediaItem(PlayerMediaItem.fromUri(Uri.fromFile(item.file)))
             exoPlayer.prepare()
             exoPlayer.playWhenReady = true
