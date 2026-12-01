@@ -234,7 +234,7 @@ class MainActivity : Activity() {
                 oldEntry.optString("modified") == remote.modified
 
             if (!alreadyCurrent) {
-                downloadRemoteFile(remote.path, destination)
+                downloadRemoteFile(remote, destination)
                 changed = true
             }
 
@@ -290,8 +290,8 @@ class MainActivity : Activity() {
         return canonicalTarget
     }
 
-    private fun downloadRemoteFile(relativePath: String, destination: File) {
-        val encodedPath = URLEncoder.encode(relativePath, "UTF-8")
+    private fun downloadRemoteFile(remote: RemoteFile, destination: File) {
+        val encodedPath = URLEncoder.encode(remote.path, "UTF-8")
         val connection = (URL("$SERVER_URL/file?path=$encodedPath").openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = CONNECT_TIMEOUT_MS
@@ -299,6 +299,7 @@ class MainActivity : Activity() {
         }
 
         val temporary = File(destination.parentFile, destination.name + ".downloading")
+        val backup = File(destination.parentFile, destination.name + ".backup")
         try {
             if (connection.responseCode !in 200..299) {
                 throw IllegalStateException("دانلود ${destination.name} ناموفق بود: HTTP ${connection.responseCode}")
@@ -309,15 +310,29 @@ class MainActivity : Activity() {
                     output.fd.sync()
                 }
             }
-            if (destination.exists() && !destination.delete()) {
-                throw IllegalStateException("جایگزینی فایل ${destination.name} ناموفق بود")
+
+            if (remote.size >= 0L && temporary.length() != remote.size) {
+                throw IllegalStateException(
+                    "حجم فایل ${destination.name} با فهرست سرور مطابقت ندارد"
+                )
             }
+
+            // Keep the previous good copy until the replacement has been downloaded and verified.
+            if (backup.exists()) backup.delete()
+            if (destination.exists() && !destination.renameTo(backup)) {
+                throw IllegalStateException("تهیه نسخه پشتیبان از ${destination.name} ناموفق بود")
+            }
+
             if (!temporary.renameTo(destination)) {
+                if (backup.exists()) backup.renameTo(destination)
                 throw IllegalStateException("ذخیره فایل ${destination.name} ناموفق بود")
             }
+            if (backup.exists()) backup.delete()
         } finally {
             connection.disconnect()
             if (temporary.exists()) temporary.delete()
+            // If a previous copy was moved aside but the new file was not installed, restore it.
+            if (!destination.exists() && backup.exists()) backup.renameTo(destination)
         }
     }
 
