@@ -2,6 +2,7 @@ package com.chichinini.tvplayer
 import android.graphics.BitmapFactory
 import android.app.Activity
 import android.graphics.Color
+import android.util.Log
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
@@ -148,6 +149,7 @@ class MainActivity : Activity() {
             try {
                 changed = performSync()
             } catch (e: Exception) {
+                Log.e("TV_SYNC", "همگام‌سازی ناموفق بود", e)
                 message = "سرور در دسترس نیست؛ پخش محتوای ذخیره‌شده ادامه دارد"
             } finally {
                 syncInProgress.set(false)
@@ -234,8 +236,12 @@ class MainActivity : Activity() {
                 oldEntry.optString("modified") == remote.modified
 
             if (!alreadyCurrent) {
+                Log.i("TV_SYNC", "شروع دانلود: " + remote.path + " | expected=" + remote.size)
                 downloadRemoteFile(remote, destination)
+                Log.i("TV_SYNC", "دانلود کامل شد: " + remote.path + " | actual=" + destination.length())
                 changed = true
+            } else {
+                Log.i("TV_SYNC", "فایل به‌روز است: " + remote.path)
             }
 
             newMetadata.put(remote.path, JSONObject().apply {

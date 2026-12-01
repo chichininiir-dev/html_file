@@ -86,6 +86,9 @@
   renderHistory();
   $("startBtn").addEventListener("click",startGame);
   $("claimOne").addEventListener("click",()=>claim(0));$("claimTwo").addEventListener("click",()=>claim(1));
+  // Expand each player's winning touch target to the full half-screen zone.
+  $("playerOneZone").addEventListener("click",e=>{if(!e.target.closest("#claimOne"))claim(0);});
+  $("playerTwoZone").addEventListener("click",e=>{if(!e.target.closest("#claimTwo"))claim(1);});
   $("quitBtn").addEventListener("click",()=>{if(confirm("از بازی خارج شوی؟ امتیازهای این مسابقه پاک می‌شوند."))returnHome();});
   $("againBtn").addEventListener("click",startGame);$("homeBtn").addEventListener("click",returnHome);
   $("fullscreenBtn").addEventListener("click",async()=>{try{if(!document.fullscreenElement)await document.documentElement.requestFullscreen();else await document.exitFullscreen();}catch{}});
