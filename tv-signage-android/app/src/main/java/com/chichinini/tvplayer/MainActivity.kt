@@ -1,13 +1,16 @@
 package com.chichinini.tvplayer
 
 import android.app.Activity
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
-import android.util.Log
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.TextureView
@@ -19,6 +22,7 @@ import android.widget.TextView
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem as PlayerMediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import org.json.JSONObject
@@ -43,6 +47,7 @@ class MainActivity : Activity() {
     private lateinit var root: FrameLayout
     private val handler = Handler(Looper.getMainLooper())
     private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val decodeExecutor = Executors.newSingleThreadExecutor()
     private val syncInProgress = AtomicBoolean(false)
     private val photoDurationMs = 2_000L
     private val syncIntervalMs = 3 * 60 * 1000L
@@ -52,9 +57,14 @@ class MainActivity : Activity() {
     private var currentIndex = 0
     private var player: ExoPlayer? = null
     private var videoTexture: TextureView? = null
-    private var hasShownFirstContent = false
+
+    // Incremented on every screen change so late image-decode results can be ignored.
+    private var showToken = 0
+    // Counts failed items in a row so a broken playlist cannot spin in a fast loop.
+    private var consecutiveErrors = 0
 
     private val photoAdvance = Runnable { nextItem() }
+    private val errorAdvance = Runnable { nextItem() }
     private val periodicSync = object : Runnable {
         override fun run() {
             syncFromServer(showStatus = false)
@@ -69,6 +79,7 @@ class MainActivity : Activity() {
         private const val PREF_REMOTE_METADATA = "remote_file_metadata"
         private const val CONNECT_TIMEOUT_MS = 12_000
         private const val READ_TIMEOUT_MS = 60_000
+        private const val COPY_BUFFER_BYTES = 64 * 1024
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -95,7 +106,6 @@ class MainActivity : Activity() {
         loadPlaylist()
         if (playlist.isNotEmpty()) {
             showCurrentItem()
-            hasShownFirstContent = true
         } else {
             showMessage("در حال اتصال به سرور و دریافت محتوا...")
         }
@@ -136,6 +146,41 @@ class MainActivity : Activity() {
         )
     }
 
+    /**
+     * Reloads the playlist from disk. Playback is only interrupted when the list was empty
+     * or the item being shown no longer exists, so files arriving during a long first sync
+     * do not restart the current image/video.
+     */
+    private fun refreshPlaylist() {
+        val oldPaths = playlist.map { it.file.absolutePath }
+        val currentPath = oldPaths.getOrNull(currentIndex)
+
+        loadPlaylist()
+        val newPaths = playlist.map { it.file.absolutePath }
+
+        if (playlist.isEmpty()) {
+            if (oldPaths.isNotEmpty()) {
+                currentIndex = 0
+                showMessage("هنوز محتوایی برای پخش روی سرور وجود ندارد")
+            }
+            return
+        }
+
+        if (oldPaths.isEmpty()) {
+            currentIndex = 0
+            showCurrentItem()
+            return
+        }
+
+        val preservedIndex = newPaths.indexOf(currentPath)
+        if (preservedIndex >= 0) {
+            currentIndex = preservedIndex
+        } else {
+            currentIndex = 0
+            showCurrentItem()
+        }
+    }
+
     private fun syncFromServer(showStatus: Boolean) {
         if (!syncInProgress.compareAndSet(false, true)) return
 
@@ -144,13 +189,14 @@ class MainActivity : Activity() {
         }
 
         ioExecutor.execute {
-            var changed = false
+            var success = true
             var message = "همگام‌سازی با سرور انجام شد"
             try {
-                changed = performSync()
+                performSync()
             } catch (e: Exception) {
-                Log.e("TV_SYNC", "همگام‌سازی ناموفق بود", e)
-                message = "سرور در دسترس نیست؛ پخش محتوای ذخیره‌شده ادامه دارد"
+                success = false
+                Log.e("TV_SYNC", "همگام‌سازی کامل نشد", e)
+                message = "همگام‌سازی کامل نشد؛ پخش محتوای ذخیره‌شده ادامه دارد"
             } finally {
                 syncInProgress.set(false)
             }
@@ -158,19 +204,12 @@ class MainActivity : Activity() {
             handler.post {
                 if (isFinishing || isDestroyed) return@post
 
-                if (changed) {
-                    val oldPath = playlist.getOrNull(currentIndex)?.file?.absolutePath
-                    loadPlaylist()
-                    if (playlist.isNotEmpty()) {
-                        val preservedIndex = playlist.indexOfFirst { it.file.absolutePath == oldPath }
-                        currentIndex = if (preservedIndex >= 0) preservedIndex else 0
-                        showCurrentItem()
-                        hasShownFirstContent = true
-                    } else {
-                        showMessage("هنوز محتوایی برای پخش روی سرور وجود ندارد")
-                    }
-                } else if (playlist.isEmpty()) {
-                    showMessage("محتوایی برای پخش وجود ندارد؛ اتصال سرور را بررسی کنید")
+                refreshPlaylist()
+                if (playlist.isEmpty()) {
+                    showMessage(
+                        if (success) "هنوز محتوایی برای پخش روی سرور وجود ندارد"
+                        else "محتوایی برای پخش وجود ندارد؛ اتصال سرور را بررسی کنید"
+                    )
                 }
 
                 if (showStatus) showToastMessage(message)
@@ -178,7 +217,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun performSync(): Boolean {
+    private fun performSync() {
         val manifestConnection = (URL("$SERVER_URL/manifest.json").openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = CONNECT_TIMEOUT_MS
@@ -217,52 +256,87 @@ class MainActivity : Activity() {
             )
         }
 
+        // Small images first so playback can start while large videos are still downloading.
+        val orderedFiles = remoteFiles.sortedWith(
+            compareBy<RemoteFile>({ !it.path.startsWith("Images/") }, { orderOf(it.path) })
+        )
+        Log.i("TV_SYNC", "فهرست سرور: ${orderedFiles.size} فایل")
+
         val rootDir = mediaRoot()
         if (!rootDir.exists() && !rootDir.mkdirs()) {
             throw IllegalStateException("ساخت پوشه محتوای داخلی ناموفق بود")
         }
 
-        val oldMetadata = JSONObject(prefs.getString(PREF_REMOTE_METADATA, "{}") ?: "{}")
-        val newMetadata = JSONObject()
-        var changed = false
+        // Metadata is saved after every successful file, so an interrupted sync resumes
+        // instead of downloading everything again.
+        val metadata = JSONObject(prefs.getString(PREF_REMOTE_METADATA, "{}") ?: "{}")
+        var failures = 0
 
-        for (remote in remoteFiles) {
-            val destination = safeLocalFile(rootDir, remote.path)
-            val oldEntry = oldMetadata.optJSONObject(remote.path)
-            val alreadyCurrent = destination.isFile &&
-                destination.length() == remote.size &&
-                oldEntry != null &&
-                oldEntry.optLong("size", -2L) == remote.size &&
-                oldEntry.optString("modified") == remote.modified
+        for (remote in orderedFiles) {
+            try {
+                val destination = safeLocalFile(rootDir, remote.path)
+                val oldEntry = metadata.optJSONObject(remote.path)
+                val alreadyCurrent = destination.isFile &&
+                    destination.length() == remote.size &&
+                    oldEntry != null &&
+                    oldEntry.optLong("size", -2L) == remote.size &&
+                    oldEntry.optString("modified") == remote.modified
 
-            if (!alreadyCurrent) {
+                if (alreadyCurrent) {
+                    Log.i("TV_SYNC", "فایل به‌روز است: " + remote.path)
+                    continue
+                }
+
+                val startedAt = SystemClock.elapsedRealtime()
                 Log.i("TV_SYNC", "شروع دانلود: " + remote.path + " | expected=" + remote.size)
                 downloadRemoteFile(remote, destination)
-                Log.i("TV_SYNC", "دانلود کامل شد: " + remote.path + " | actual=" + destination.length())
-                changed = true
-            } else {
-                Log.i("TV_SYNC", "فایل به‌روز است: " + remote.path)
-            }
+                Log.i(
+                    "TV_SYNC",
+                    "دانلود کامل شد: " + remote.path + " | actual=" + destination.length() +
+                        " | زمان=" + (SystemClock.elapsedRealtime() - startedAt) + "ms"
+                )
 
-            newMetadata.put(remote.path, JSONObject().apply {
-                put("size", remote.size)
-                put("modified", remote.modified)
-            })
+                metadata.put(remote.path, JSONObject().apply {
+                    put("size", remote.size)
+                    put("modified", remote.modified)
+                })
+                prefs.edit().putString(PREF_REMOTE_METADATA, metadata.toString()).apply()
+
+                handler.post {
+                    if (!isFinishing && !isDestroyed) refreshPlaylist()
+                }
+            } catch (e: Exception) {
+                failures++
+                Log.e("TV_SYNC", "دانلود ناموفق: " + remote.path, e)
+            }
         }
 
-        // Only remove old local files after the complete manifest was read and every download succeeded.
-        val expectedPaths = remoteFiles.map { it.path }.toSet()
-        val localFiles = rootDir.walkTopDown().filter { it.isFile }.toList()
-        for (file in localFiles) {
-            val relative = rootDir.toPath().relativize(file.toPath()).toString().replace(File.separatorChar, '/')
-            if (isAllowedMediaPath(relative) && relative !in expectedPaths) {
-                if (file.delete()) changed = true
+        val expectedPaths = orderedFiles.map { it.path }.toSet()
+
+        // Only remove old local files when every download succeeded.
+        if (failures == 0) {
+            val localFiles = rootDir.walkTopDown().filter { it.isFile }.toList()
+            for (file in localFiles) {
+                val relative = rootDir.toPath().relativize(file.toPath()).toString().replace(File.separatorChar, '/')
+                if (isAllowedMediaPath(relative) && relative !in expectedPaths) {
+                    if (file.delete()) Log.i("TV_SYNC", "حذف فایل قدیمی: $relative")
+                }
             }
         }
 
-        prefs.edit().putString(PREF_REMOTE_METADATA, newMetadata.toString()).apply()
-        return changed
+        // Forget metadata of files that are no longer on the server.
+        for (key in metadata.keys().asSequence().toList()) {
+            if (key !in expectedPaths) metadata.remove(key)
+        }
+        prefs.edit().putString(PREF_REMOTE_METADATA, metadata.toString()).apply()
+
+        if (failures > 0) {
+            throw IllegalStateException("$failures فایل دانلود نشد؛ در همگام‌سازی بعدی دوباره تلاش می‌شود")
+        }
     }
+
+    private fun orderOf(path: String): Int =
+        path.substringAfter('/').substringBeforeLast('.', "").toIntOrNull() ?: Int.MAX_VALUE
 
     private fun isAllowedMediaPath(path: String): Boolean {
         if (path.startsWith("/") || path.contains("..") || path.contains('\\')) return false
@@ -302,6 +376,8 @@ class MainActivity : Activity() {
             requestMethod = "GET"
             connectTimeout = CONNECT_TIMEOUT_MS
             readTimeout = READ_TIMEOUT_MS
+            // Media files are already compressed; avoid transparent gzip.
+            setRequestProperty("Accept-Encoding", "identity")
         }
 
         val temporary = File(destination.parentFile, destination.name + ".downloading")
@@ -320,14 +396,15 @@ class MainActivity : Activity() {
             }
             connection.inputStream.use { input ->
                 FileOutputStream(temporary).use { output ->
-                    input.copyTo(output)
+                    input.copyTo(output, COPY_BUFFER_BYTES)
                     output.fd.sync()
                 }
             }
 
             if (remote.size >= 0L && temporary.length() != remote.size) {
                 throw IllegalStateException(
-                    "حجم فایل ${destination.name} با فهرست سرور مطابقت ندارد"
+                    "حجم فایل ${destination.name} با فهرست سرور مطابقت ندارد " +
+                        "(دریافتی=${temporary.length()}، انتظار=${remote.size})"
                 )
             }
 
@@ -362,16 +439,34 @@ class MainActivity : Activity() {
 
         exoPlayer.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED && player === exoPlayer) nextItem()
+                if (player !== exoPlayer) return
+                when (playbackState) {
+                    Player.STATE_READY -> consecutiveErrors = 0
+                    Player.STATE_ENDED -> nextItem()
+                }
             }
 
-            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                if (player === exoPlayer) nextItem()
+            override fun onPlayerError(error: PlaybackException) {
+                if (player !== exoPlayer) return
+                Log.e(
+                    "TV_PLAYER",
+                    "خطا در پخش ${playlist.getOrNull(currentIndex)?.file?.name}: ${error.errorCodeName}",
+                    error
+                )
+                scheduleErrorAdvance()
             }
         })
 
         player = exoPlayer
         return exoPlayer
+    }
+
+    /** Skips a broken item; waits a few seconds when every item in a row has failed. */
+    private fun scheduleErrorAdvance() {
+        consecutiveErrors++
+        val delayMs = if (consecutiveErrors >= playlist.size) 5_000L else 0L
+        handler.removeCallbacks(errorAdvance)
+        handler.postDelayed(errorAdvance, delayMs)
     }
 
     private fun detachVideoOutput() {
@@ -389,12 +484,17 @@ class MainActivity : Activity() {
 
     private fun showCurrentItem() {
         if (playlist.isEmpty()) return
+        if (currentIndex !in playlist.indices) currentIndex = 0
 
         handler.removeCallbacks(photoAdvance)
+        handler.removeCallbacks(errorAdvance)
+        val token = ++showToken
         detachVideoOutput()
         root.removeAllViews()
 
         val item = playlist[currentIndex]
+        Log.i("TV_PLAYER", "نمایش: ${item.file.name}")
+
         if (item.isVideo) {
             val texture = TextureView(this)
             val exoPlayer = getOrCreatePlayer()
@@ -414,17 +514,68 @@ class MainActivity : Activity() {
             val image = ImageView(this).apply {
                 setBackgroundColor(Color.BLACK)
                 scaleType = ImageView.ScaleType.FIT_CENTER
-                setImageURI(Uri.fromFile(item.file))
                 contentDescription = item.file.name
             }
             root.addView(image, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
             ))
-            handler.postDelayed(photoAdvance, photoDurationMs)
+
+            // Decode off the UI thread and scale down to the screen size so very large
+            // photos neither freeze the app nor exceed the maximum bitmap size.
+            val metrics = resources.displayMetrics
+            val requestedWidth = metrics.widthPixels.coerceAtLeast(1)
+            val requestedHeight = metrics.heightPixels.coerceAtLeast(1)
+            val file = item.file
+            decodeExecutor.execute {
+                val bitmap = decodeScaledBitmap(file, requestedWidth, requestedHeight)
+                handler.post {
+                    if (token != showToken || isFinishing || isDestroyed) return@post
+                    if (bitmap == null) {
+                        Log.e("TV_PLAYER", "خواندن تصویر ممکن نبود: ${file.name}")
+                        scheduleErrorAdvance()
+                    } else {
+                        consecutiveErrors = 0
+                        image.setImageBitmap(bitmap)
+                        handler.postDelayed(photoAdvance, photoDurationMs)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun decodeScaledBitmap(file: File, requestedWidth: Int, requestedHeight: Int): Bitmap? {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+            var sampleSize = 1
+            while (bounds.outWidth / (sampleSize * 2) >= requestedWidth &&
+                bounds.outHeight / (sampleSize * 2) >= requestedHeight
+            ) {
+                sampleSize *= 2
+            }
+            val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            BitmapFactory.decodeFile(file.absolutePath, options)
+        } catch (e: OutOfMemoryError) {
+            Log.e("TV_PLAYER", "حافظه برای تصویر کافی نبود: ${file.name}", e)
+            null
+        } catch (e: Exception) {
+            Log.e("TV_PLAYER", "خطا در خواندن تصویر: ${file.name}", e)
+            null
         }
     }
 
     private fun showMessage(message: String) {
+        handler.removeCallbacks(photoAdvance)
+        handler.removeCallbacks(errorAdvance)
+        showToken++
+        detachVideoOutput()
+        player?.let {
+            it.pause()
+            it.clearMediaItems()
+        }
+
         root.removeAllViews()
         val text = TextView(this).apply {
             textSize = 24f
@@ -488,8 +639,10 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         handler.removeCallbacks(photoAdvance)
+        handler.removeCallbacks(errorAdvance)
         handler.removeCallbacks(periodicSync)
         ioExecutor.shutdown()
+        decodeExecutor.shutdown()
         releasePlayer()
         super.onDestroy()
     }
