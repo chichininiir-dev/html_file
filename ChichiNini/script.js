@@ -26,6 +26,34 @@
     const list=loadHistory();list.unshift({date:new Date().toISOString(),names:playerNames.slice(),scores:scores.slice(),winner,rounds:maxRounds,roundWinners:roundWinners.slice()});
     saveHistory(list.slice(0,50));
   }
+  // Original synthesized game audio (no external audio files; works offline).
+  let audioCtx=null, musicTimer=null, musicMode="off", audioUnlocked=false;
+  function getAudio(){if(!audioCtx){const Ctx=window.AudioContext||window.webkitAudioContext;if(Ctx)audioCtx=new Ctx();}if(audioCtx&&audioCtx.state==="suspended")audioCtx.resume().catch(()=>{});return audioCtx;}
+  function tone(freq,duration,when=0,type="sine",volume=.06){
+    const ctx=getAudio();if(!ctx)return;const t=ctx.currentTime+when;
+    const osc=ctx.createOscillator(),gain=ctx.createGain();osc.type=type;osc.frequency.setValueAtTime(freq,t);
+    gain.gain.setValueAtTime(.0001,t);gain.gain.exponentialRampToValueAtTime(volume,t+.015);gain.gain.exponentialRampToValueAtTime(.0001,t+duration);
+    osc.connect(gain);gain.connect(ctx.destination);osc.start(t);osc.stop(t+duration+.03);
+  }
+  function stopMusic(){if(musicTimer){clearInterval(musicTimer);musicTimer=null;}musicMode="off";}
+  function startIntroMusic(){
+    stopMusic();musicMode="intro";const notes=[523,659,784,659,587,698,880,784];
+    let i=0;const play=()=>{if(musicMode!=="intro")return;const n=notes[i%notes.length];tone(n,.32,0,"sine",.035);tone(n*1.5,.28,.05,"sine",.012);i++;};
+    play();musicTimer=setInterval(play,430);
+  }
+  function startGameMusic(){
+    stopMusic();musicMode="game";const notes=[392,494,587,494,440,523,659,523,349,440,523,440];
+    let i=0;const play=()=>{if(musicMode!=="game")return;const n=notes[i%notes.length];tone(n,.24,0,"triangle",.018);if(i%3===0)tone(n/2,.32,.02,"sine",.012);i++;};
+    play();musicTimer=setInterval(play,390);
+  }
+  function receptionBell(){
+    const ctx=getAudio();if(!ctx)return;const now=ctx.currentTime;
+    [1320,1760,2200].forEach((f,i)=>{const osc=ctx.createOscillator(),gain=ctx.createGain();osc.type="sine";osc.frequency.value=f;
+      gain.gain.setValueAtTime(.0001,now);gain.gain.exponentialRampToValueAtTime(i===0?.12:.07,now+.008);gain.gain.exponentialRampToValueAtTime(.0001,now+1.15);
+      osc.connect(gain);gain.connect(ctx.destination);osc.start(now);osc.stop(now+1.18);});
+    tone(880,.2,.08,"sine",.025);
+  }
+  function unlockAudio(){if(!audioUnlocked){audioUnlocked=true;getAudio();}}
   const show=(screen)=>{Object.values(screens).forEach(s=>s.classList.add("hidden"));screens[screen].classList.remove("hidden");};
   const fa=(n)=>new Intl.NumberFormat("fa-IR").format(n);
   function shuffle(items){const arr=items.slice();for(let i=arr.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[arr[i],arr[j]]=[arr[j],arr[i]];}return arr;}
@@ -47,6 +75,7 @@
   }
   function beginRound(){
     roundState="active";$("countdownOverlay").classList.add("hidden");
+    startGameMusic();
     $("claimOne").disabled=false;$("claimTwo").disabled=false;
     $("claimOne").classList.add("active");$("claimTwo").classList.add("active");
     $("middleStatus").textContent="شروع! سریع واکنش بده";
@@ -55,6 +84,7 @@
   function claim(player){
     if(roundState!=="active"||currentWinner!==null)return;
     currentWinner=player;roundState="claimed";scores[player]++;roundWinners.push(player);
+    receptionBell();
     $("claimOne").disabled=true;$("claimTwo").disabled=true;
     $("claimOne").classList.remove("active");$("claimTwo").classList.remove("active");
     const winnerZone=player===0?$("playerOneZone"):$("playerTwoZone");
@@ -76,8 +106,8 @@
     $("resultNote").textContent=`از ${fa(maxRounds)} دور، ${fa(scores[0])} دور برای بازیکن اول و ${fa(scores[1])} دور برای بازیکن دوم.`;
     show("result");
   }
-  function startGame(){loadNames();playerNames=[$("nameOne").value.trim()||"بازیکن اول",$("nameTwo").value.trim()||"بازیکن دوم"];saveNames();$("playerOneZone").querySelector(".player-name").textContent=playerNames[0];$("playerTwoZone").querySelector(".player-name").textContent=playerNames[1];maxRounds=parseInt($("roundCount").value,10)||25;round=0;scores=[0,0];roundWinners=[];matchRecorded=false;preloadDeck();show("game");prepareRound();}
-  function returnHome(){clearInterval(countdownTimer);clearTimeout(roundTimer);roundState="idle";show("home");renderHistory();}
+  function startGame(){unlockAudio();startIntroMusic();loadNames();playerNames=[$("nameOne").value.trim()||"بازیکن اول",$("nameTwo").value.trim()||"بازیکن دوم"];saveNames();$("playerOneZone").querySelector(".player-name").textContent=playerNames[0];$("playerTwoZone").querySelector(".player-name").textContent=playerNames[1];maxRounds=parseInt($("roundCount").value,10)||25;round=0;scores=[0,0];roundWinners=[];matchRecorded=false;preloadDeck();show("game");prepareRound();}
+  function returnHome(){clearInterval(countdownTimer);clearTimeout(roundTimer);roundState="idle";stopMusic();show("home");renderHistory();}
   loadNames();$("nameOne").value=playerNames[0];$("nameTwo").value=playerNames[1];
   $("nameOne").addEventListener("change",()=>{playerNames[0]=$("nameOne").value.trim()||"بازیکن اول";saveNames();});
   $("nameTwo").addEventListener("change",()=>{playerNames[1]=$("nameTwo").value.trim()||"بازیکن دوم";saveNames();});
