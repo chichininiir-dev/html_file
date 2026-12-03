@@ -23,7 +23,7 @@ class BootReceiver : BroadcastReceiver() {
             return
         }
 
-        val launchIntent = Intent(context, MainActivity::class.java).apply {
+        val launchIntent = Intent(context, com.chichinini.tvplayer.xibo.XiboActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(launchIntent)

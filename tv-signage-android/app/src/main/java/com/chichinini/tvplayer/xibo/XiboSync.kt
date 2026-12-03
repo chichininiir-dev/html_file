@@ -1,0 +1,117 @@
+package com.chichinini.tvplayer.xibo
+
+import android.util.Log
+
+/** One round of talking to the CMS: register, learn the schedule, download what is missing. */
+class XiboSync(
+    private val config: XiboConfig,
+    private val library: XiboLibrary
+) {
+    interface Listener {
+        fun onStatus(message: String)
+        fun onSchedule(schedule: Schedule)
+        /** A file (or widget page) finished downloading; something waiting for content can retry. */
+        fun onContentChanged()
+    }
+
+    private val client = XmdsClient(config)
+
+    fun loadSavedSchedule(): Schedule? {
+        val saved = library.file(SCHEDULE_FILE)
+        if (!saved.isFile) return null
+        return try {
+            XiboParsers.parseSchedule(saved.readText(Charsets.UTF_8), config.timezone)
+        } catch (e: Exception) {
+            Log.w(TAG, "saved schedule unreadable: ${e.message}")
+            null
+        }
+    }
+
+    /** Never throws; problems are reported through [Listener.onStatus] and the log. */
+    fun run(listener: Listener) {
+        try {
+            sync(listener)
+        } catch (e: Exception) {
+            Log.e(TAG, "sync failed", e)
+            listener.onStatus("ارتباط با CMS ناموفق بود: ${e.message}")
+        }
+    }
+
+    private fun sync(listener: Listener) {
+        val settings = XiboParsers.parseDisplaySettings(client.registerDisplay())
+        if (settings.code != "READY") {
+            Log.w(TAG, "display not ready: ${settings.code} ${settings.message}")
+            listener.onStatus("در انتظار تأیید در CMS (${settings.code}): ${settings.message}")
+            return
+        }
+        settings.timezone?.let { config.timezone = it }
+        settings.collectIntervalSec?.let { config.collectIntervalSec = it }
+
+        val files = XiboParsers.parseRequiredFiles(client.requiredFiles())
+        val scheduleXml = client.schedule()
+        library.file(SCHEDULE_FILE).writeText(scheduleXml, Charsets.UTF_8)
+        listener.onSchedule(XiboParsers.parseSchedule(scheduleXml, config.timezone))
+
+        var failures = 0
+        fun fetch(entry: RequiredFile) {
+            if (entry.download != "http" || entry.path.isBlank() || entry.saveAs.isBlank()) return
+            if (library.isUpToDate(entry)) return
+            try {
+                Log.i(TAG, "downloading ${entry.saveAs} (${entry.size} bytes)")
+                library.download(entry)
+                Log.i(TAG, "downloaded ${entry.saveAs}")
+                listener.onContentChanged()
+            } catch (e: Exception) {
+                failures++
+                Log.e(TAG, "download of ${entry.saveAs} failed: ${e.message}")
+            }
+        }
+
+        // Small things first so layouts can start as early as possible; big videos last.
+        files.filter { it.type == "layout" }.forEach { fetch(it) }
+        files.filter { it.type == "dependency" }.forEach { fetch(it) }
+        files.filter { it.type == "resource" }.forEach {
+            if (!fetchResource(it)) failures++
+        }
+        listener.onContentChanged()
+        files.filter { it.type == "media" }.sortedBy { it.size }.forEach { fetch(it) }
+
+        listener.onContentChanged()
+        listener.onStatus(
+            if (failures == 0) "همگام‌سازی کامل شد" else "$failures فایل دانلود نشد؛ بعداً دوباره تلاش می‌شود"
+        )
+    }
+
+    /** HTML widgets (text, image elements...) are rendered by the CMS; keep a local copy of each page. */
+    private fun fetchResource(entry: RequiredFile): Boolean {
+        return try {
+            val layoutFile = library.file("${entry.layoutId}.xlf")
+            val region = if (layoutFile.isFile) {
+                XiboParsers.parseLayout(layoutFile.readText(Charsets.UTF_8))
+                    .regions.firstOrNull { it.id == entry.regionId }
+            } else {
+                null
+            }
+            val viewPortWidth = region?.width?.takeIf { it > 0 } ?: 1920
+            val html = client.getResource(entry.layoutId, entry.regionId, entry.mediaId)
+                .replace("[[ViewPortWidth]]", viewPortWidth.toString())
+            val target = library.file(resourceFileName(entry.layoutId, entry.regionId, entry.mediaId))
+            if (!target.isFile || target.readText(Charsets.UTF_8) != html) {
+                target.writeText(html, Charsets.UTF_8)
+                Log.i(TAG, "widget page saved: ${target.name}")
+            }
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "widget page ${entry.layoutId}/${entry.regionId}/${entry.mediaId} failed: ${e.message}")
+            false
+        }
+    }
+
+    companion object {
+        private const val TAG = "XIBO_SYNC"
+        private const val SCHEDULE_FILE = "schedule.xml"
+
+        fun resourceFileName(layoutId: String, regionId: String, mediaId: String) =
+            "resource_${layoutId}_${regionId}_${mediaId}.html"
+    }
+}

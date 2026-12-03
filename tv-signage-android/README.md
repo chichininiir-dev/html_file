@@ -112,3 +112,30 @@ The player can be chosen as the TV's home app. After installing, press the TV's 
 "TV Signage Player" with "Always". From then on it starts after boot and Home returns to it.
 Some TVs (customised Google TV / vendor launchers) do not offer the chooser; test on the target TV.
 To undo: Settings > Apps > Default apps > Home app, or uninstall the player.
+
+## Xibo player (branch `xibo-player`)
+
+The app's entry point is now `xibo/XiboActivity`: it registers with a Xibo CMS (4.x, XMDS schema 7), keeps a
+local copy of the scheduled content and plays it, also offline. The earlier player that plays a folder from our
+own Python server is still in the code (`MainActivity`) but is no longer launchable.
+
+* Supported: image and video regions (native), HTML widgets (shown in a WebView), schedule with priorities and
+  default layout, MD5-checked resumable downloads, boot start, usable as the TV home screen.
+* Not yet: statistics / proof of play, logs and media inventory sent to the CMS, screenshots, XMR push commands,
+  overlays, commands, other widget types that need native handling.
+
+### Setting the CMS address and key
+
+Without typing on the TV, put them in `tv-signage-android/local.properties` (not committed to git) before building:
+
+    cms.url=http://172.29.80.22
+    cms.key=<CMS key>
+
+or set them on a running device:
+
+    adb shell am start -n com.chichinini.tvplayer/.xibo.XiboActivity --es cms_url http://host --es cms_key KEY
+
+or press the MENU key on the remote to open the settings dialog.
+
+After the first start the display appears in the CMS (Displays) as "TV Signage Player" and must be authorised once.
+Log tags: `XIBO_SYNC`, `XIBO_PLAYER`.

@@ -3,6 +3,15 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
+// Optional defaults for the CMS address/key, kept out of git: add to local.properties
+//   cms.url=http://your-cms
+//   cms.key=your-cms-key
+def localProps = new Properties()
+def localPropsFile = rootProject.file('local.properties')
+if (localPropsFile.exists()) {
+    localPropsFile.withInputStream { localProps.load(it) }
+}
+
 android {
     namespace 'com.chichinini.tvplayer'
     compileSdk 35
@@ -11,8 +20,15 @@ android {
         applicationId 'com.chichinini.tvplayer'
         minSdk 24
         targetSdk 35
-        versionCode 3
-        versionName '0.3.0'
+        versionCode 4
+        versionName '0.4.0-xibo'
+
+        buildConfigField 'String', 'DEFAULT_CMS_URL', "\"${localProps.getProperty('cms.url', '')}\""
+        buildConfigField 'String', 'DEFAULT_CMS_KEY', "\"${localProps.getProperty('cms.key', '')}\""
+    }
+
+    buildFeatures {
+        buildConfig true
     }
 
     // Keep Java and Kotlin bytecode targets aligned.
