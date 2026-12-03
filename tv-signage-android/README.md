@@ -105,3 +105,10 @@ Without the permission the player still works; only the automatic start after bo
 ## Important test note
 
 The LAN IP above is only for the current local test server. Before deploying to branch TVs, replace it with the final HTTPS API address on the hosted domain and implement the server-side display authentication/configuration. Do not expose the temporary LAN test server to the public internet.
+
+## Use as the TV home screen (launcher)
+
+The player can be chosen as the TV's home app. After installing, press the TV's Home button and pick
+"TV Signage Player" with "Always". From then on it starts after boot and Home returns to it.
+Some TVs (customised Google TV / vendor launchers) do not offer the chooser; test on the target TV.
+To undo: Settings > Apps > Default apps > Home app, or uninstall the player.
