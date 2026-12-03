@@ -1,6 +1,6 @@
 # TV Signage Player
 
-Native Android TV signage player for Android 10–14 (API 29+). The app downloads media to app-private external storage and plays the local playlist, so playback continues when the network is unavailable.
+Native Android TV signage player for Android 7 and newer (API 24+); newer Android versions use extra features where they exist (see "Android versions" below). The app downloads media to app-private external storage and plays the local playlist, so playback continues when the network is unavailable.
 
 ## Current functionality
 
@@ -84,6 +84,23 @@ The APK is normally generated at:
 ## Automated build
 
 GitHub Actions builds the debug APK on changes under `tv-signage-android/`. Open the repository's **Actions → Android TV APK** workflow and download the `tv-signage-debug-apk` artifact from a successful run.
+
+## Android versions
+
+One APK (`minSdk 24`) runs on Android 7 and newer. Features that only exist on newer Android
+versions are enabled at runtime with `Build.VERSION.SDK_INT` checks.
+
+| Android | Behaviour |
+|---|---|
+| 7 – 9 (API 24–28) | Player starts automatically after the TV boots, no extra permission. |
+| 10+ (API 29+) | Starting from the background is blocked unless the app may "display over other apps". The app opens that settings screen once. On TVs without that screen, grant it with adb: |
+
+```
+adb shell appops set com.chichinini.tvplayer SYSTEM_ALERT_WINDOW allow
+```
+
+Without the permission the player still works; only the automatic start after boot is skipped
+(look for `TV_BOOT` in logcat).
 
 ## Important test note
 

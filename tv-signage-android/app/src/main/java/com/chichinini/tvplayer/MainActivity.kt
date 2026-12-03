@@ -4,6 +4,7 @@ import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.content.Intent
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
@@ -11,6 +12,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.system.Os
 import android.system.OsConstants
 import android.util.Log
@@ -98,6 +100,7 @@ class MainActivity : Activity() {
         private const val IMAGE_EXTENSIONS = "jpg jpeg png webp"
         private const val VIDEO_EXTENSIONS = "mp4 m4v 3gp mkv"
         private const val PREF_REMOTE_METADATA = "remote_file_metadata"
+        private const val PREF_OVERLAY_ASKED = "overlay_permission_asked"
         private const val CONNECT_TIMEOUT_MS = 12_000
         private const val READ_TIMEOUT_MS = 60_000
         private const val COPY_BUFFER_BYTES = 64 * 1024
@@ -140,6 +143,8 @@ class MainActivity : Activity() {
         }
         setContentView(root)
 
+        requestOverlayPermissionOnce()
+
         loadPlaylist()
         if (playlist.isNotEmpty()) {
             showCurrentItem()
@@ -149,6 +154,30 @@ class MainActivity : Activity() {
 
         syncFromServer(showStatus = true)
         handler.postDelayed(periodicSync, syncIntervalMs)
+    }
+
+    /**
+     * Android 10+ only: auto-start after boot needs the "display over other apps" permission.
+     * The settings screen is opened once; many TVs do not have that screen, in which case the
+     * permission can be granted with adb (see the log message and the README).
+     */
+    private fun requestOverlayPermissionOnce() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        if (Settings.canDrawOverlays(this)) return
+        if (prefs.getBoolean(PREF_OVERLAY_ASKED, false)) return
+        prefs.edit().putBoolean(PREF_OVERLAY_ASKED, true).apply()
+
+        try {
+            startActivity(
+                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+            )
+        } catch (e: Exception) {
+            Log.w(
+                "TV_BOOT",
+                "No settings screen for the overlay permission on this TV. " +
+                    "Grant it with: adb shell appops set $packageName SYSTEM_ALERT_WINDOW allow"
+            )
+        }
     }
 
     private fun mediaRoot(): File {
