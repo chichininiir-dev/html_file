@@ -94,9 +94,9 @@ class MainActivity : Activity() {
                 Build.MODEL.contains("Emulator") ||
                 Build.MODEL.contains("Android SDK built for")
 
-        private val SERVER_URL: String by lazy {
-            if (isEmulator()) EMULATOR_SERVER_URL else LAN_SERVER_URL
-        }
+        // On an emulator the adb tunnel is tried first; if it is not set up, the LAN address is used.
+        @Volatile
+        private var SERVER_URL: String = if (isEmulator()) EMULATOR_SERVER_URL else LAN_SERVER_URL
         private const val IMAGE_EXTENSIONS = "jpg jpeg png webp"
         private const val VIDEO_EXTENSIONS = "mp4 m4v 3gp mkv"
         private const val PREF_REMOTE_METADATA = "remote_file_metadata"
@@ -281,13 +281,29 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun performSync() {
-        val manifestConnection = (URL("$SERVER_URL/manifest.json").openConnection() as HttpURLConnection).apply {
+    private fun fetchManifestConnection(base: String): HttpURLConnection =
+        (URL("$base/manifest.json").openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = CONNECT_TIMEOUT_MS
             readTimeout = READ_TIMEOUT_MS
             setRequestProperty("Accept", "application/json")
         }
+
+    private fun performSync() {
+        // Emulator without `adb reverse`: 127.0.0.1 refuses the connection, so fall back to the LAN address.
+        if (SERVER_URL == EMULATOR_SERVER_URL) {
+            val reachable = try {
+                val probe = fetchManifestConnection(EMULATOR_SERVER_URL)
+                try { probe.responseCode; true } finally { probe.disconnect() }
+            } catch (e: java.io.IOException) {
+                false
+            }
+            if (!reachable) {
+                Log.w("TV_SYNC", "adb reverse tunnel not available, falling back to $LAN_SERVER_URL")
+                SERVER_URL = LAN_SERVER_URL
+            }
+        }
+        val manifestConnection = fetchManifestConnection(SERVER_URL)
 
         val manifestText = try {
             if (manifestConnection.responseCode !in 200..299) {
