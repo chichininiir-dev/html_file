@@ -6,10 +6,13 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.system.Os
+import android.system.OsConstants
 import android.util.Log
 import android.view.Gravity
 import android.view.KeyEvent
@@ -31,6 +34,7 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.security.MessageDigest
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -41,14 +45,13 @@ class MainActivity : Activity() {
     private data class RemoteFile(
         val path: String,
         val size: Long,
-        val modified: String
+        val modified: String,
+        val sha256: String
     )
 
     private lateinit var root: FrameLayout
     private val handler = Handler(Looper.getMainLooper())
-    private val ioExecutor = Executors.newSingleThreadExecutor()
     private val decodeExecutor = Executors.newSingleThreadExecutor()
-    private val syncInProgress = AtomicBoolean(false)
     private val photoDurationMs = 2_000L
     private val syncIntervalMs = 3 * 60 * 1000L
     private val prefs by lazy { getSharedPreferences("tv_signage_settings", MODE_PRIVATE) }
@@ -73,17 +76,51 @@ class MainActivity : Activity() {
     }
 
     companion object {
-        private const val SERVER_URL = "http://172.29.80.64:8090"
+        // Real TVs reach the PC / hosted server over the network.
+        private const val LAN_SERVER_URL = "http://172.29.80.64:8090"
+
+        // The emulator's own network (NAT) is unreliable for large downloads, so on an emulator
+        // the PC is reached through an adb tunnel. Run once after the emulator has started:
+        //   adb reverse tcp:8090 tcp:8090
+        private const val EMULATOR_SERVER_URL = "http://127.0.0.1:8090"
+
+        private fun isEmulator(): Boolean =
+            Build.FINGERPRINT.startsWith("generic") ||
+                Build.FINGERPRINT.contains("emulator") ||
+                Build.HARDWARE.contains("goldfish") ||
+                Build.HARDWARE.contains("ranchu") ||
+                Build.MODEL.contains("Emulator") ||
+                Build.MODEL.contains("Android SDK built for")
+
+        private val SERVER_URL: String by lazy {
+            if (isEmulator()) EMULATOR_SERVER_URL else LAN_SERVER_URL
+        }
         private const val IMAGE_EXTENSIONS = "jpg jpeg png webp"
         private const val VIDEO_EXTENSIONS = "mp4 m4v 3gp mkv"
         private const val PREF_REMOTE_METADATA = "remote_file_metadata"
         private const val CONNECT_TIMEOUT_MS = 12_000
         private const val READ_TIMEOUT_MS = 60_000
         private const val COPY_BUFFER_BYTES = 64 * 1024
+        private const val MAX_DOWNLOAD_ATTEMPTS = 6
+
+        // Sync state is shared by the whole process: if Android creates a second MainActivity
+        // (recreation, double launch) it must not start a second download of the same files.
+        private val ioExecutor = Executors.newSingleThreadExecutor()
+        private val syncInProgress = AtomicBoolean(false)
+        @Volatile private var activeInstance: MainActivity? = null
+    }
+
+    /** Runs [action] on the UI thread of the activity that is currently on screen, if any. */
+    private fun postToActive(action: (MainActivity) -> Unit) {
+        val target = activeInstance ?: return
+        target.handler.post {
+            if (!target.isFinishing && !target.isDestroyed) action(target)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        activeInstance = this
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         @Suppress("DEPRECATION")
@@ -201,18 +238,16 @@ class MainActivity : Activity() {
                 syncInProgress.set(false)
             }
 
-            handler.post {
-                if (isFinishing || isDestroyed) return@post
-
-                refreshPlaylist()
-                if (playlist.isEmpty()) {
-                    showMessage(
+            postToActive { activity ->
+                activity.refreshPlaylist()
+                if (activity.playlist.isEmpty()) {
+                    activity.showMessage(
                         if (success) "هنوز محتوایی برای پخش روی سرور وجود ندارد"
                         else "محتوایی برای پخش وجود ندارد؛ اتصال سرور را بررسی کنید"
                     )
                 }
 
-                if (showStatus) showToastMessage(message)
+                if (showStatus) activity.showToastMessage(message)
             }
         }
     }
@@ -251,7 +286,8 @@ class MainActivity : Activity() {
                 RemoteFile(
                     path = path,
                     size = item.optLong("size", -1L),
-                    modified = item.opt("modified")?.toString() ?: ""
+                    modified = item.opt("modified")?.toString() ?: "",
+                    sha256 = item.optString("sha256").lowercase()
                 )
             )
         }
@@ -271,20 +307,37 @@ class MainActivity : Activity() {
         // instead of downloading everything again.
         val metadata = JSONObject(prefs.getString(PREF_REMOTE_METADATA, "{}") ?: "{}")
         var failures = 0
+        var consecutiveFailures = 0
 
         for (remote in orderedFiles) {
             try {
                 val destination = safeLocalFile(rootDir, remote.path)
                 val oldEntry = metadata.optJSONObject(remote.path)
-                val alreadyCurrent = destination.isFile &&
-                    destination.length() == remote.size &&
+                val sizeMatches = destination.isFile && destination.length() == remote.size
+                var alreadyCurrent = sizeMatches &&
                     oldEntry != null &&
                     oldEntry.optLong("size", -2L) == remote.size &&
-                    oldEntry.optString("modified") == remote.modified
+                    oldEntry.optString("modified") == remote.modified &&
+                    (remote.sha256.isEmpty() || oldEntry.optString("sha256") == remote.sha256)
+
+                // A file whose size is right but whose content was never verified (for example
+                // downloaded by an older version) is only kept if its checksum matches.
+                if (!alreadyCurrent && sizeMatches && remote.sha256.isNotEmpty() &&
+                    sha256Of(destination) == remote.sha256
+                ) {
+                    alreadyCurrent = true
+                }
 
                 if (alreadyCurrent) {
                     Log.i("TV_SYNC", "فایل به‌روز است: " + remote.path)
+                    if (oldEntry?.optString("sha256") != remote.sha256) {
+                        metadata.put(remote.path, metadataEntry(remote))
+                        prefs.edit().putString(PREF_REMOTE_METADATA, metadata.toString()).apply()
+                    }
                     continue
+                }
+                if (sizeMatches && remote.sha256.isNotEmpty()) {
+                    Log.w("TV_SYNC", "محتوای ${remote.path} با سرور مطابقت ندارد؛ دوباره دانلود می‌شود")
                 }
 
                 val startedAt = SystemClock.elapsedRealtime()
@@ -296,18 +349,19 @@ class MainActivity : Activity() {
                         " | زمان=" + (SystemClock.elapsedRealtime() - startedAt) + "ms"
                 )
 
-                metadata.put(remote.path, JSONObject().apply {
-                    put("size", remote.size)
-                    put("modified", remote.modified)
-                })
+                metadata.put(remote.path, metadataEntry(remote))
                 prefs.edit().putString(PREF_REMOTE_METADATA, metadata.toString()).apply()
 
-                handler.post {
-                    if (!isFinishing && !isDestroyed) refreshPlaylist()
-                }
+                consecutiveFailures = 0
+                postToActive { it.refreshPlaylist() }
             } catch (e: Exception) {
                 failures++
+                consecutiveFailures++
                 Log.e("TV_SYNC", "دانلود ناموفق: " + remote.path, e)
+                if (consecutiveFailures >= 2) {
+                    Log.w("TV_SYNC", "دو دانلود پشت‌سرهم ناموفق بود؛ همگام‌سازی تا نوبت بعد متوقف شد")
+                    break
+                }
             }
         }
 
@@ -317,7 +371,7 @@ class MainActivity : Activity() {
         if (failures == 0) {
             val localFiles = rootDir.walkTopDown().filter { it.isFile }.toList()
             for (file in localFiles) {
-                val relative = rootDir.toPath().relativize(file.toPath()).toString().replace(File.separatorChar, '/')
+                val relative = file.relativeTo(rootDir).path.replace(File.separatorChar, '/')
                 if (isAllowedMediaPath(relative) && relative !in expectedPaths) {
                     if (file.delete()) Log.i("TV_SYNC", "حذف فایل قدیمی: $relative")
                 }
@@ -370,18 +424,26 @@ class MainActivity : Activity() {
         return canonicalTarget
     }
 
+    /**
+     * Downloads [remote] into [destination]. A broken connection does not discard what was
+     * already received: the partial file is kept and the download resumes with an HTTP Range
+     * request (or restarts if the server ignores Range).
+     */
     private fun downloadRemoteFile(remote: RemoteFile, destination: File) {
-        val encodedPath = URLEncoder.encode(remote.path, "UTF-8")
-        val connection = (URL("$SERVER_URL/file?path=$encodedPath").openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = CONNECT_TIMEOUT_MS
-            readTimeout = READ_TIMEOUT_MS
-            // Media files are already compressed; avoid transparent gzip.
-            setRequestProperty("Accept-Encoding", "identity")
-        }
+        val parent = destination.parentFile
+            ?: throw IllegalStateException("مسیر پوشه نامعتبر است")
+        val partName = destination.name + "." +
+            Integer.toHexString(remote.modified.hashCode()) + "." + remote.size + ".part"
+        val temporary = File(parent, partName)
+        val backup = File(parent, destination.name + ".backup")
 
-        val temporary = File(destination.parentFile, destination.name + ".downloading")
-        val backup = File(destination.parentFile, destination.name + ".backup")
+        // Remove partial files that belong to another version of this file.
+        parent.listFiles()?.forEach { other ->
+            val sameFile = other.name.startsWith(destination.name + ".")
+            val stalePart = other.name.endsWith(".part") && other.name != partName
+            val legacyTemp = other.name.endsWith(".downloading")
+            if (sameFile && (stalePart || legacyTemp)) other.delete()
+        }
 
         // Recover a previous good copy if the app was stopped during a replacement.
         if (!destination.exists() && backup.exists()) {
@@ -390,16 +452,54 @@ class MainActivity : Activity() {
             backup.delete()
         }
 
+        if (remote.size == 0L && !temporary.exists()) temporary.createNewFile()
+
+        val maxAttempts = if (remote.size >= 0L) MAX_DOWNLOAD_ATTEMPTS else 1
+        var lastError: Exception? = null
+
         try {
-            if (connection.responseCode !in 200..299) {
-                throw IllegalStateException("دانلود ${destination.name} ناموفق بود: HTTP ${connection.responseCode}")
-            }
-            connection.inputStream.use { input ->
-                FileOutputStream(temporary).use { output ->
-                    input.copyTo(output, COPY_BUFFER_BYTES)
-                    output.fd.sync()
+            for (attempt in 1..maxAttempts) {
+                if (remote.size >= 0L && temporary.exists() && temporary.length() > remote.size) {
+                    temporary.delete()
                 }
+                val have = if (temporary.exists()) temporary.length() else 0L
+
+                try {
+                    if (remote.size < 0L || have != remote.size) {
+                        downloadChunk(remote, temporary, have)
+                    }
+                    lastError = when {
+                        remote.size >= 0L && temporary.length() != remote.size ->
+                            IllegalStateException("حجم ناقص: ${temporary.length()}/${remote.size}")
+                        remote.sha256.isNotEmpty() && sha256Of(temporary) != remote.sha256 -> {
+                            // Right size but wrong content: never resume from this data.
+                            temporary.delete()
+                            IllegalStateException("محتوای فایل با checksum سرور مطابقت ندارد")
+                        }
+                        else -> null
+                    }
+                } catch (e: Exception) {
+                    lastError = e
+                }
+
+                if (lastError == null) break
+
+                val error = lastError
+                val cannotConnect = error is java.net.ConnectException ||
+                    (error is java.net.SocketTimeoutException &&
+                        error.message?.startsWith("failed to connect") == true)
+
+                Log.w(
+                    "TV_SYNC",
+                    "تلاش $attempt/$maxAttempts برای ${destination.name} کامل نشد " +
+                        "(${if (temporary.exists()) temporary.length() else 0}/${remote.size}): ${lastError?.message}"
+                )
+                // The server cannot be reached at all: do not spend minutes on more retries.
+                if (cannotConnect && attempt >= 2) break
+                if (attempt < maxAttempts) Thread.sleep(500L * attempt)
             }
+
+            lastError?.let { throw it }
 
             if (remote.size >= 0L && temporary.length() != remote.size) {
                 throw IllegalStateException(
@@ -419,11 +519,76 @@ class MainActivity : Activity() {
                 throw IllegalStateException("ذخیره فایل ${destination.name} ناموفق بود")
             }
             if (backup.exists()) backup.delete()
+            syncDirectory(parent)
         } finally {
-            connection.disconnect()
-            if (temporary.exists()) temporary.delete()
             // If a previous copy was moved aside but the new file was not installed, restore it.
             if (!destination.exists() && backup.exists()) backup.renameTo(destination)
+        }
+    }
+
+    private fun metadataEntry(remote: RemoteFile): JSONObject = JSONObject().apply {
+        put("size", remote.size)
+        put("modified", remote.modified)
+        put("sha256", remote.sha256)
+    }
+
+    private fun sha256Of(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(COPY_BUFFER_BYTES)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /** Makes a rename inside [dir] durable, so a power cut right after a download cannot undo it. */
+    private fun syncDirectory(dir: File) {
+        try {
+            val fd = Os.open(dir.path, OsConstants.O_RDONLY, 0)
+            try {
+                Os.fsync(fd)
+            } finally {
+                Os.close(fd)
+            }
+        } catch (e: Exception) {
+            Log.w("TV_SYNC", "fsync پوشه ممکن نشد: ${e.message}")
+        }
+    }
+
+    /** One HTTP request that appends to [temporary], starting at byte [offset]. */
+    private fun downloadChunk(remote: RemoteFile, temporary: File, offset: Long) {
+        val encodedPath = URLEncoder.encode(remote.path, "UTF-8")
+        val connection = (URL("$SERVER_URL/file?path=$encodedPath").openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = CONNECT_TIMEOUT_MS
+            readTimeout = READ_TIMEOUT_MS
+            // Media files are already compressed; avoid transparent gzip.
+            setRequestProperty("Accept-Encoding", "identity")
+            if (offset > 0L) setRequestProperty("Range", "bytes=$offset-")
+        }
+
+        try {
+            val code = connection.responseCode
+            val append = when {
+                code == HttpURLConnection.HTTP_PARTIAL -> true
+                code in 200..299 -> false // full body (server ignored Range): start over
+                else -> {
+                    if (code == 416) temporary.delete()
+                    throw IllegalStateException("دانلود ${remote.path} ناموفق بود: HTTP $code")
+                }
+            }
+            connection.inputStream.use { input ->
+                FileOutputStream(temporary, append && offset > 0L).use { output ->
+                    input.copyTo(output, COPY_BUFFER_BYTES)
+                    output.fd.sync()
+                }
+            }
+        } finally {
+            connection.disconnect()
         }
     }
 
@@ -641,7 +806,7 @@ class MainActivity : Activity() {
         handler.removeCallbacks(photoAdvance)
         handler.removeCallbacks(errorAdvance)
         handler.removeCallbacks(periodicSync)
-        ioExecutor.shutdown()
+        if (activeInstance === this) activeInstance = null
         decodeExecutor.shutdown()
         releasePlayer()
         super.onDestroy()
