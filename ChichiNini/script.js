@@ -122,7 +122,8 @@
   $("clearHistory").addEventListener("click",()=>{if(confirm("تمام تاریخچه مسابقات این مرورگر پاک شود؟")){saveHistory([]);renderHistory();}});
   renderHistory();
   $("startBtn").addEventListener("click",startGame);
-  $("claimOne").addEventListener("click",()=>claim(0));$("claimTwo").addEventListener("click",()=>claim(1));\n  $("nextRoundBtn").addEventListener("click",nextRound);
+  $("claimOne").addEventListener("click",()=>claim(0));$("claimTwo").addEventListener("click",()=>claim(1));
+  $("nextRoundBtn").addEventListener("click",nextRound);
   // Expand each player's winning touch target to the full half-screen zone.
   $("playerOneZone").addEventListener("click",e=>{if(!e.target.closest("#claimOne"))claim(0);});
   $("playerTwoZone").addEventListener("click",e=>{if(!e.target.closest("#claimTwo"))claim(1);});
