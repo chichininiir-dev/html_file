@@ -70,12 +70,13 @@
     $("playerOneZone").classList.remove("winner-zone","loser-zone");$("playerTwoZone").classList.remove("winner-zone","loser-zone");
     const card=deck[round];resetCardImage($("cardOne"),card);resetCardImage($("cardTwo"),card);
     $("middleStatus").textContent="آماده‌اید؟";
-    $("countdownOverlay").classList.remove("hidden");$("countdownNumber").textContent=fa(countdown);
+    $("roundToast").classList.add("hidden");$("countdownOverlay").classList.remove("hidden");$("countdownNumber").textContent=fa(countdown);countdownBeep(countdown);
     clearInterval(countdownTimer);
-    countdownTimer=setInterval(()=>{countdown--;if(countdown>0){$("countdownNumber").textContent=fa(countdown);}else{clearInterval(countdownTimer);beginRound();}},1000);
+    countdownTimer=setInterval(()=>{countdown--;if(countdown>0){$("countdownNumber").textContent=fa(countdown);countdownBeep(countdown);}else{clearInterval(countdownTimer);beginRound();}},1000);
   }
   function beginRound(){
     roundState="active";$("countdownOverlay").classList.add("hidden");
+    $("cardOne").classList.remove("mystery");$("cardTwo").classList.remove("mystery");
     startGameMusic();
     $("claimOne").disabled=false;$("claimTwo").disabled=false;
     $("claimOne").classList.add("active");$("claimTwo").classList.add("active");
@@ -85,7 +86,7 @@
   function claim(player){
     if(roundState!=="active"||currentWinner!==null)return;
     currentWinner=player;roundState="claimed";scores[player]++;roundWinners.push(player);
-    receptionBell();
+    stopMusic();receptionBell();
     $("claimOne").disabled=true;$("claimTwo").disabled=true;
     $("claimOne").classList.remove("active");$("claimTwo").classList.remove("active");
     const winnerZone=player===0?$("playerOneZone"):$("playerTwoZone");
@@ -94,10 +95,15 @@
     $(player===0?"readyOne":"readyTwo").textContent="برنده دور!";
     $(player===1?"readyOne":"readyTwo").textContent="تمام شد";
     $("middleStatus").textContent=`بازیکن ${fa(player+1)} برنده این دور شد`;
-    const toast=$("roundToast");toast.textContent=`🏆 بازیکن ${fa(player+1)} این دور را برد!`;toast.classList.remove("hidden");
-    clearTimeout(roundTimer);roundTimer=setTimeout(()=>{toast.classList.add("hidden");round++;if(round>=maxRounds)showResults();else prepareRound();},1250);
+    $("roundToastText").textContent=`🏆 بازیکن ${fa(player+1)} این دور را برد!`;
+    $("nextRoundBtn").textContent=round+1>=maxRounds?"پایان بازی":"بریم دور بعد";
+    $("roundToast").classList.remove("hidden");
   }
-  function nextRound(){\n    if(roundState!=="claimed")return;\n    $("roundToast").classList.add("hidden");round++;if(round>=maxRounds)showResults();else prepareRound();\n  }\n  function showResults(){
+  function nextRound(){
+    if(roundState!=="claimed")return;
+    $("roundToast").classList.add("hidden");round++;if(round>=maxRounds)showResults();else prepareRound();
+  }
+  function showResults(){
     clearInterval(countdownTimer);clearTimeout(roundTimer);roundState="finished";
     if(!matchRecorded){recordMatch();matchRecorded=true;}
     $("progressFill").style.width="100%";$("scoreOne").textContent=fa(scores[0]);$("scoreTwo").textContent=fa(scores[1]);
