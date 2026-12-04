@@ -46,6 +46,7 @@
     let i=0;const play=()=>{if(musicMode!=="game")return;const n=notes[i%notes.length];tone(n,.24,0,"triangle",.018);if(i%3===0)tone(n/2,.32,.02,"sine",.012);i++;};
     play();musicTimer=setInterval(play,390);
   }
+  function countdownBeep(n){const freq=n===3?660:n===2?780:980;tone(freq,.22,0,"triangle",.09);tone(freq*1.5,.12,.02,"sine",.025);}
   function receptionBell(){
     const ctx=getAudio();if(!ctx)return;const now=ctx.currentTime;
     [1320,1760,2200].forEach((f,i)=>{const osc=ctx.createOscillator(),gain=ctx.createGain();osc.type="sine";osc.frequency.value=f;
@@ -59,7 +60,7 @@
   function shuffle(items){const arr=items.slice();for(let i=arr.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[arr[i],arr[j]]=[arr[j],arr[i]];}return arr;}
   function preloadDeck(){deck=shuffle(allCards).slice(0,maxRounds);}
   function setRoundText(){ $("roundLabel").textContent=`دور ${fa(round+1)} از ${fa(maxRounds)}`; $("progressFill").style.width=`${(round/maxRounds)*100}%`; }
-  function resetCardImage(img,card){img.classList.remove("loaded","portrait","landscape");img.style.transform="rotate(180deg)";img.src=card.path;img.onload=()=>{img.classList.add("loaded");img.classList.add(img.naturalWidth>=img.naturalHeight?"landscape":"portrait");};img.onerror=()=>{img.classList.remove("loaded");$("middleStatus").textContent="خطا در بارگذاری کارت";};}
+  function resetCardImage(img,card){img.classList.remove("loaded","portrait","landscape");img.classList.add("mystery");img.style.transform="rotate(180deg)";img.src=card.path;img.onload=()=>{img.classList.add("loaded");img.classList.add(img.naturalWidth>=img.naturalHeight?"landscape":"portrait");};img.onerror=()=>{img.classList.remove("loaded");$("middleStatus").textContent="خطا در بارگذاری کارت";};}
   function prepareRound(){
     if(round>=maxRounds){showResults();return;}
     currentWinner=null;roundState="countdown";countdown=3;setRoundText();
@@ -96,7 +97,7 @@
     const toast=$("roundToast");toast.textContent=`🏆 بازیکن ${fa(player+1)} این دور را برد!`;toast.classList.remove("hidden");
     clearTimeout(roundTimer);roundTimer=setTimeout(()=>{toast.classList.add("hidden");round++;if(round>=maxRounds)showResults();else prepareRound();},1250);
   }
-  function showResults(){
+  function nextRound(){\n    if(roundState!=="claimed")return;\n    $("roundToast").classList.add("hidden");round++;if(round>=maxRounds)showResults();else prepareRound();\n  }\n  function showResults(){
     clearInterval(countdownTimer);clearTimeout(roundTimer);roundState="finished";
     if(!matchRecorded){recordMatch();matchRecorded=true;}
     $("progressFill").style.width="100%";$("scoreOne").textContent=fa(scores[0]);$("scoreTwo").textContent=fa(scores[1]);
@@ -115,7 +116,7 @@
   $("clearHistory").addEventListener("click",()=>{if(confirm("تمام تاریخچه مسابقات این مرورگر پاک شود؟")){saveHistory([]);renderHistory();}});
   renderHistory();
   $("startBtn").addEventListener("click",startGame);
-  $("claimOne").addEventListener("click",()=>claim(0));$("claimTwo").addEventListener("click",()=>claim(1));
+  $("claimOne").addEventListener("click",()=>claim(0));$("claimTwo").addEventListener("click",()=>claim(1));\n  $("nextRoundBtn").addEventListener("click",nextRound);
   // Expand each player's winning touch target to the full half-screen zone.
   $("playerOneZone").addEventListener("click",e=>{if(!e.target.closest("#claimOne"))claim(0);});
   $("playerTwoZone").addEventListener("click",e=>{if(!e.target.closest("#claimTwo"))claim(1);});
