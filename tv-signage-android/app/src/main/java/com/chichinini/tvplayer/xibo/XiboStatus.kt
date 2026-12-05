@@ -23,6 +23,9 @@ class XiboStatus(context: Context) {
     @Volatile var currentLayout: String = ""
     @Volatile var currentLayoutId: Int = 0
 
+    /** State of the push channel from the CMS (XMR), as text for the status screen. */
+    @Volatile var xmrState: String = "not started"
+
     /** Errors newer than this have already been sent to the CMS log. */
     @Volatile var logsSentUntilMs: Long = 0L
 

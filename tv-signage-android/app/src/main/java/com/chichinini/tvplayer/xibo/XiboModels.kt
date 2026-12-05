@@ -43,7 +43,9 @@ data class DisplaySettings(
     val collectIntervalSec: Int?,
     val newCmsAddress: String? = null,
     val newCmsKey: String? = null,
-    val screenShotRequested: Boolean = false
+    val screenShotRequested: Boolean = false,
+    val xmrWebSocketAddress: String? = null,
+    val xmrCmsKey: String? = null
 )
 
 data class XlfMedia(
@@ -104,7 +106,9 @@ object XiboParsers {
             collectIntervalSec = interval,
             newCmsAddress = text("newCmsAddress"),
             newCmsKey = text("newCmsKey"),
-            screenShotRequested = text("screenShotRequested") == "1"
+            screenShotRequested = text("screenShotRequested") == "1",
+            xmrWebSocketAddress = text("xmrWebSocketAddress"),
+            xmrCmsKey = text("xmrCmsKey")
         )
     }
 

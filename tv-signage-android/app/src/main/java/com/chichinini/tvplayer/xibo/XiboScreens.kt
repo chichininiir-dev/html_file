@@ -289,6 +289,7 @@ class XiboStatusScreen(
         if (status.message.isNotBlank()) row("Details", status.message)
         row("CMS address", config.cmsUrl.ifBlank { "-" })
         row("Display name", config.displayName)
+        row("Push channel (XMR)", status.xmrState)
         row("Last contact with CMS", ago(status.lastContactMs))
         row("Last full sync", ago(status.lastFullSyncMs))
         row("Last attempt", if (status.syncing) "syncing now..." else ago(status.lastAttemptMs))

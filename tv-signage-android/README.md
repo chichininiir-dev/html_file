@@ -126,8 +126,12 @@ own Python server is still in the code (`MainActivity`) but is no longer launcha
   screenshot when "Request Screen Shot" was used (picked up at the next check), the MAC address when the
   system allows reading it (Wake on LAN). Files in the CMS purge list are deleted, and "Transfer to another CMS"
   is followed.
-* Not yet: statistics / proof of play, XMR push commands (Collect Now, Purge All, Send Command, Trigger a web
-  hook act only at the next regular check or not at all), overlays, other widget types needing native handling.
+* Push from the CMS (XMR over WebSocket, CMS 4.x; the player reports client code 408 so the CMS offers it):
+  Collect Now, Request Screen Shot, Purge All, Change Layout and Revert to Schedule act at once. It needs the
+  CMS setting Administration > Settings > "XMR WebSocket Address" (e.g. `ws://cms-host/xmr`, reachable from the
+  TV); STATUS shows the state of the channel. Send Command and Trigger a web hook are received but not
+  supported (they show up in the error list).
+* Not yet: statistics / proof of play, overlays, commands, other widget types needing native handling.
 
 ### Start-up logo
 

@@ -20,8 +20,8 @@ android {
         applicationId 'com.chichinini.tvplayer'
         minSdk 24
         targetSdk 35
-        versionCode 6
-        versionName '0.6.0-xibo'
+        versionCode 7
+        versionName '0.7.0-xibo'
 
         buildConfigField 'String', 'DEFAULT_CMS_URL', "\"${localProps.getProperty('cms.url', '')}\""
         buildConfigField 'String', 'DEFAULT_CMS_KEY', "\"${localProps.getProperty('cms.key', '')}\""
@@ -45,4 +45,5 @@ android {
 dependencies {
     implementation 'androidx.media3:media3-exoplayer:1.5.1'
     implementation 'androidx.media3:media3-ui:1.5.1'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
 }

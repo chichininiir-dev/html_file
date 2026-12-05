@@ -22,10 +22,11 @@ class XmdsClient(private val config: XiboConfig) {
             "displayName" to config.displayName,
             "clientType" to "android",
             "clientVersion" to BuildConfig.VERSION_NAME,
-            "clientCode" to BuildConfig.VERSION_CODE.toString(),
+            "clientCode" to CLIENT_CODE,
             "operatingSystem" to "Android ${Build.VERSION.RELEASE}",
             "macAddress" to DeviceInfo.macAddress(),
-            "xmrChannel" to "",
+            // The CMS only offers the WebSocket push channel to Android players of version code 408+.
+            "xmrChannel" to config.hardwareKey,
             "xmrPubKey" to "",
             // This is not one of Xibo's commercially licensed players.
             "licenceResult" to "notApplicable"
@@ -69,6 +70,11 @@ class XmdsClient(private val config: XiboConfig) {
         val params = base()
         params["screenShot"] = pngBase64
         return call("SubmitScreenShot", params, mapOf("screenShot" to "xsd:base64Binary"))
+    }
+
+    companion object {
+        /** Reported client code; 408 is the first Android version that uses XMR over WebSocket. */
+        const val CLIENT_CODE = "408"
     }
 
     private fun base(): LinkedHashMap<String, String> = linkedMapOf(

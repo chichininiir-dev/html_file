@@ -15,6 +15,8 @@ class XiboSync(
         fun onContentChanged()
         /** The CMS asked for a screenshot ("Request Screen Shot"); answer with [XiboSync.submitScreenShot]. */
         fun onScreenShotRequested()
+        /** Where to open the push channel (empty when the CMS has none configured). */
+        fun onXmrSettings(address: String?, key: String?)
     }
 
     private val client = XmdsClient(config)
@@ -77,6 +79,7 @@ class XiboSync(
         }
         status.state = XiboStatus.State.CONNECTED
         status.message = ""
+        listener.onXmrSettings(settings.xmrWebSocketAddress, settings.xmrCmsKey)
         settings.timezone?.let { config.timezone = it }
         settings.collectIntervalSec?.let { config.collectIntervalSec = it }
 
@@ -126,6 +129,12 @@ class XiboSync(
         status.message = "$failures file(s) could not be downloaded; will retry"
         listener.onStatus(status.message)
         return Outcome.FAILED
+    }
+
+    /** "Purge All": forget every downloaded file; the next sync downloads everything again. */
+    fun purgeAll() {
+        library.dir.listFiles()?.forEach { if (it.isFile && it.name != SCHEDULE_FILE) it.delete() }
+        Log.i(TAG, "library purged")
     }
 
     /** Removes files the CMS no longer wants (it lists them in RequiredFiles). */

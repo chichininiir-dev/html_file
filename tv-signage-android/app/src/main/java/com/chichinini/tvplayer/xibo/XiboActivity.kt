@@ -52,6 +52,7 @@ class XiboActivity : android.app.Activity() {
     private lateinit var library: XiboLibrary
     private lateinit var sync: XiboSync
     private lateinit var status: XiboStatus
+    private lateinit var xmr: XiboXmr
 
     private lateinit var root: FrameLayout
     private lateinit var layoutHost: FrameLayout
@@ -119,6 +120,14 @@ class XiboActivity : android.app.Activity() {
         override fun onScreenShotRequested() {
             main.post { captureScreenShot() }
         }
+
+        override fun onXmrSettings(address: String?, key: String?) {
+            if (address.isNullOrBlank() || key.isNullOrBlank()) {
+                xmr.stop("not available: the CMS has no XMR WebSocket address (Administration > Settings)")
+            } else {
+                xmr.configure(address, key, config.hardwareKey)
+            }
+        }
     }
 
     @SuppressLint("SetTextI18n")
@@ -130,6 +139,7 @@ class XiboActivity : android.app.Activity() {
         library = XiboLibrary(this)
         status = XiboStatus(this)
         sync = XiboSync(config, library, status)
+        xmr = XiboXmr(status) { action, message -> handleXmr(action, message) }
         status.state = if (config.isConfigured) XiboStatus.State.CONNECTING else XiboStatus.State.NOT_CONFIGURED
         applyIntentExtras(intent)
         schedule = sync.loadSavedSchedule()
@@ -178,6 +188,7 @@ class XiboActivity : android.app.Activity() {
 
     override fun onDestroy() {
         syncHandler.removeCallbacksAndMessages(null)
+        xmr.stop()
         syncThread.quitSafely()
         decodeExecutor.shutdownNow()
         main.removeCallbacksAndMessages(null)
@@ -245,6 +256,45 @@ class XiboActivity : android.app.Activity() {
         intent.getStringExtra("cms_key")?.let { config.cmsKey = it; changed = true }
         intent.getStringExtra("display_name")?.let { config.displayName = it; changed = true }
         return changed
+    }
+
+    // ---------------------------------------------------------------- push actions from the CMS (XMR)
+
+    /** Layout the CMS asked to show now ("Change Layout"), and until when (Long.MAX_VALUE = until reverted). */
+    @Volatile private var forced: Pair<Int, Long>? = null
+
+    /** Called on a network thread for every action the CMS pushes. */
+    private fun handleXmr(action: String, message: org.json.JSONObject) {
+        when (action) {
+            "collectNow", "dataUpdate" -> startSyncLoop()
+            "screenShot" -> main.post { captureScreenShot() }
+            "purgeAll" -> main.post {
+                tearDownLayout()
+                showSplash()
+                syncHandler.post {
+                    sync.purgeAll()
+                    contentVersion.incrementAndGet()
+                    startSyncLoop()
+                }
+            }
+            "changeLayout" -> main.post {
+                val layoutId = message.optInt("layoutId", 0)
+                if (layoutId > 0) {
+                    val seconds = message.optInt("duration", 0)
+                    forced = layoutId to (if (seconds > 0) System.currentTimeMillis() + seconds * 1000L else Long.MAX_VALUE)
+                    if (!isLayoutReady(layoutId)) startSyncLoop()
+                    advance()
+                }
+            }
+            "revertToSchedule" -> main.post {
+                forced = null
+                advance()
+            }
+            else -> {
+                Log.w(TAG, "XMR action not supported: $action")
+                status.addError("CMS action '$action' is not supported by this player")
+            }
+        }
     }
 
     // ---------------------------------------------------------------- start-up logo
@@ -457,6 +507,13 @@ class XiboActivity : android.app.Activity() {
     private fun chooseNext(): Pair<Int, Int>? {
         val current = schedule ?: return null
         val now = System.currentTimeMillis()
+        forced?.let { (forcedId, until) ->
+            if (now < until && isLayoutReady(forcedId)) {
+                val remaining = if (until == Long.MAX_VALUE) 60 else ((until - now) / 1000).toInt().coerceAtLeast(3)
+                return forcedId to remaining
+            }
+            if (now >= until) forced = null
+        }
         val active = current.layouts.filter { now in it.fromMillis..it.toMillis }
         val topPriority = active.maxOfOrNull { it.priority }
         val candidates = active.filter { it.priority == topPriority }
