@@ -135,7 +135,14 @@ or set them on a running device:
 
     adb shell am start -n com.chichinini.tvplayer/.xibo.XiboActivity --es cms_url http://host --es cms_key KEY
 
-or press the MENU key on the remote to open the settings dialog.
+or press MENU (or OK) on the remote while the player runs: a bar with STATUS / SETTINGS / HIDE appears.
+
+* **SETTINGS** opens the connect form (display name, CMS address, CMS key). It checks that the CMS answers
+  and then starts syncing. (Xibo's "activation code" pairing is not implemented: it relies on a Xibo online
+  service. Use the address + key.)
+* **STATUS** shows the connection state (connected / waiting for authorisation / problem), last contact with
+  the CMS, last full sync, next check, the current layout, a download in progress, the last errors, the TV's
+  IP address(es), Android and player versions, and free storage. "Check now" syncs immediately.
 
 After the first start the display appears in the CMS (Displays) as "TV Signage Player" and must be authorised once.
 Log tags: `XIBO_SYNC`, `XIBO_PLAYER`.

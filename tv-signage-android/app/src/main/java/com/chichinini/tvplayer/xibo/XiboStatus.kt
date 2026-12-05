@@ -1,0 +1,93 @@
+package com.chichinini.tvplayer.xibo
+
+import android.content.Context
+import android.os.StatFs
+import java.io.File
+import java.net.Inet4Address
+import java.net.NetworkInterface
+
+/** What the status screen shows about the connection to the CMS; written by the sync thread. */
+class XiboStatus(context: Context) {
+    enum class State { NOT_CONFIGURED, CONNECTING, WAITING_AUTHORISATION, CONNECTED, ERROR }
+
+    class ErrorEntry(val timeMs: Long, val message: String)
+
+    private val prefs = context.applicationContext.getSharedPreferences("xibo_status", Context.MODE_PRIVATE)
+
+    @Volatile var state: State = State.NOT_CONFIGURED
+    @Volatile var message: String = ""
+    @Volatile var syncing: Boolean = false
+    @Volatile var lastAttemptMs: Long = 0L
+    @Volatile var nextCheckMs: Long = 0L
+    @Volatile var downloading: String? = null
+    @Volatile var currentLayout: String = ""
+
+    /** Last time the CMS answered at all. */
+    @Volatile var lastContactMs: Long = prefs.getLong("last_contact", 0L)
+        set(value) {
+            field = value
+            prefs.edit().putLong("last_contact", value).apply()
+        }
+
+    /** Last time a whole sync finished without any failed download. */
+    @Volatile var lastFullSyncMs: Long = prefs.getLong("last_full_sync", 0L)
+        set(value) {
+            field = value
+            prefs.edit().putLong("last_full_sync", value).apply()
+        }
+
+    private val errors = ArrayList<ErrorEntry>()
+
+    fun addError(text: String) {
+        synchronized(errors) {
+            errors.add(0, ErrorEntry(System.currentTimeMillis(), text))
+            while (errors.size > MAX_ERRORS) errors.removeAt(errors.size - 1)
+        }
+    }
+
+    fun recentErrors(): List<ErrorEntry> = synchronized(errors) { ArrayList(errors) }
+
+    companion object {
+        private const val MAX_ERRORS = 20
+    }
+}
+
+object DeviceInfo {
+    /** IPv4 addresses of the active network interfaces, e.g. "wlan0: 192.168.1.20". */
+    fun ipAddresses(): List<String> {
+        val result = ArrayList<String>()
+        try {
+            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return result
+            for (network in interfaces.toList()) {
+                if (!network.isUp || network.isLoopback) continue
+                for (address in network.inetAddresses.toList()) {
+                    if (address is Inet4Address && !address.isLoopbackAddress) {
+                        result.add("${network.name}: ${address.hostAddress}")
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            // no address information available
+        }
+        return result
+    }
+
+    fun freeSpace(dir: File): String = try {
+        val stat = StatFs(dir.absolutePath)
+        formatBytes(stat.availableBytes) + " free of " + formatBytes(stat.totalBytes)
+    } catch (e: Exception) {
+        "unknown"
+    }
+
+    fun directorySize(dir: File): String {
+        var total = 0L
+        dir.listFiles()?.forEach { if (it.isFile) total += it.length() }
+        return formatBytes(total)
+    }
+
+    private fun formatBytes(bytes: Long): String = when {
+        bytes >= 1L shl 30 -> String.format(java.util.Locale.US, "%.1f GB", bytes / (1024.0 * 1024 * 1024))
+        bytes >= 1L shl 20 -> String.format(java.util.Locale.US, "%.0f MB", bytes / (1024.0 * 1024))
+        else -> "$bytes B"
+    }
+}

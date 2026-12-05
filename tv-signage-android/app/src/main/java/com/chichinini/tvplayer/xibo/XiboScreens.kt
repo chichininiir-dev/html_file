@@ -1,0 +1,319 @@
+package com.chichinini.tvplayer.xibo
+
+import android.content.Context
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
+import android.os.Build
+import android.text.InputType
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import com.chichinini.tvplayer.BuildConfig
+import java.text.SimpleDateFormat
+import java.util.Locale
+
+/** Small helpers for building the TV-friendly (D-pad focusable) screens from code. */
+internal object Ui {
+    val BG = Color.parseColor("#1E1E1E")
+    val BAR = Color.parseColor("#222222")
+    val BLUE = Color.parseColor("#0D6EFD")
+    val GRAY = Color.parseColor("#555555")
+    val ORANGE = Color.parseColor("#F5A623")
+    val MUTED = Color.parseColor("#A0A0A0")
+    val GREEN = Color.parseColor("#3DDC84")
+    val RED = Color.parseColor("#FF5252")
+
+    fun dp(context: Context, value: Int): Int = (value * context.resources.displayMetrics.density).toInt()
+
+    fun text(context: Context, value: CharSequence, sp: Float, color: Int = Color.WHITE, bold: Boolean = false): TextView =
+        TextView(context).apply {
+            text = value
+            setTextColor(color)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
+            if (bold) setTypeface(typeface, Typeface.BOLD)
+        }
+
+    fun button(context: Context, label: String, primary: Boolean = true, onClick: () -> Unit): Button =
+        Button(context).apply {
+            text = label
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            isFocusable = true
+            setPadding(dp(context, 28), dp(context, 8), dp(context, 28), dp(context, 8))
+            background = buttonBackground(context, if (primary) BLUE else GRAY)
+            setOnClickListener { onClick() }
+        }
+
+    private fun buttonBackground(context: Context, color: Int): StateListDrawable {
+        fun shape(stroke: Int?) = GradientDrawable().apply {
+            cornerRadius = dp(context, 24).toFloat()
+            setColor(color)
+            if (stroke != null) setStroke(dp(context, 3), stroke)
+        }
+        return StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), shape(ORANGE))
+            addState(intArrayOf(), shape(null))
+        }
+    }
+
+    fun field(context: Context, hint: String, value: String): EditText =
+        EditText(context).apply {
+            this.hint = hint
+            setText(value)
+            setSingleLine()
+            setTextColor(Color.BLACK)
+            setHintTextColor(Color.GRAY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            setPadding(dp(context, 16), dp(context, 10), dp(context, 16), dp(context, 10))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(context, 12).toFloat()
+                setColor(Color.WHITE)
+            }
+        }
+
+    fun match(): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+}
+
+/** Bar shown over the playing content (MENU or OK on the remote): HIDE / STATUS / SETTINGS. */
+class XiboActionBar(
+    context: Context,
+    onHide: () -> Unit,
+    onStatus: () -> Unit,
+    onSettings: () -> Unit
+) : LinearLayout(context) {
+    val firstButton: Button
+
+    init {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setBackgroundColor(Ui.BAR)
+        setPadding(Ui.dp(context, 24), Ui.dp(context, 8), Ui.dp(context, 24), Ui.dp(context, 8))
+        val title = Ui.text(context, "TV Signage Player", 22f, bold = true)
+        addView(title, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        firstButton = Ui.button(context, "STATUS", onClick = onStatus)
+        addView(firstButton)
+        addView(Ui.button(context, "SETTINGS", primary = false, onClick = onSettings), LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = Ui.dp(context, 12) })
+        addView(Ui.button(context, "HIDE", primary = false, onClick = onHide), LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = Ui.dp(context, 12) })
+    }
+}
+
+/** Connect-to-CMS form: display name, CMS address and CMS key. */
+class XiboSetupScreen(
+    context: Context,
+    config: XiboConfig,
+    private val onConnect: (name: String, url: String, key: String, report: (message: String, ok: Boolean) -> Unit) -> Unit,
+    private val onClose: () -> Unit
+) : ScrollView(context) {
+    private val nameField = Ui.field(context, "Display name", config.displayName)
+    private val urlField = Ui.field(context, "http://cms-address", config.cmsUrl)
+    private val keyField = Ui.field(context, "CMS key", config.cmsKey)
+    private val result = Ui.text(context, "", 16f, Ui.MUTED)
+    private val connect: Button
+    val firstField: View get() = nameField
+
+    init {
+        setBackgroundColor(Ui.BG)
+        isFillViewport = true
+        val column = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(Ui.dp(context, 96), Ui.dp(context, 40), Ui.dp(context, 96), Ui.dp(context, 24))
+        }
+        addView(column, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        column.addView(Ui.text(context, "Connect to your CMS", 30f, bold = true))
+        column.addView(
+            Ui.text(context, "Enter the address and key of your Xibo CMS. The display then appears in the CMS (Displays) and must be authorised there once.", 16f, Ui.MUTED),
+            Ui.match().apply { topMargin = Ui.dp(context, 8); bottomMargin = Ui.dp(context, 16) }
+        )
+
+        fun addField(label: String, field: EditText, hint: String?) {
+            column.addView(Ui.text(context, label, 18f), Ui.match().apply { topMargin = Ui.dp(context, 8) })
+            column.addView(field, Ui.match().apply { topMargin = Ui.dp(context, 4) })
+            if (hint != null) column.addView(Ui.text(context, hint, 14f, Ui.MUTED), Ui.match().apply { topMargin = Ui.dp(context, 4) })
+        }
+        addField("Display name", nameField, "Shown in the CMS. After the first connection change it there.")
+        addField("CMS address", urlField, "Address you open the CMS with in a browser, for example http://192.168.1.10")
+
+        val keyHeader = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        keyHeader.addView(Ui.text(context, "CMS key", 18f), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val hide = CheckBox(context).apply {
+            text = "Hide"
+            setTextColor(Color.WHITE)
+            isChecked = true
+        }
+        keyHeader.addView(hide)
+        column.addView(keyHeader, Ui.match().apply { topMargin = Ui.dp(context, 8) })
+        column.addView(keyField, Ui.match().apply { topMargin = Ui.dp(context, 4) })
+        fun applyHide(hidden: Boolean) {
+            keyField.inputType = InputType.TYPE_CLASS_TEXT or
+                (if (hidden) InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)
+            keyField.setSingleLine()
+        }
+        applyHide(true)
+        hide.setOnCheckedChangeListener { _, checked -> applyHide(checked) }
+        column.addView(
+            Ui.text(context, "The CMS secret key (CMS Settings > Displays) that lets this player connect.", 14f, Ui.MUTED),
+            Ui.match().apply { topMargin = Ui.dp(context, 4) }
+        )
+
+        column.addView(result, Ui.match().apply { topMargin = Ui.dp(context, 16) })
+
+        val buttons = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
+        connect = Ui.button(context, "Connect") { submit() }
+        buttons.addView(Ui.button(context, "Close", primary = false) { onClose() })
+        buttons.addView(connect, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = Ui.dp(context, 16) })
+        column.addView(buttons, Ui.match().apply { topMargin = Ui.dp(context, 16) })
+
+        column.addView(
+            Ui.text(context, "Player version ${BuildConfig.VERSION_NAME}  |  Hardware key ${config.hardwareKey}", 14f, Ui.MUTED),
+            Ui.match().apply { topMargin = Ui.dp(context, 24) }
+        )
+    }
+
+    private fun submit() {
+        var url = urlField.text.toString().trim()
+        val key = keyField.text.toString().trim()
+        val name = nameField.text.toString().trim().ifBlank { "TV Signage Player" }
+        if (url.isBlank() || key.isBlank()) {
+            show("Enter both the CMS address and the CMS key.", false)
+            return
+        }
+        if (!url.startsWith("http://") && !url.startsWith("https://")) url = "http://$url"
+        connect.isEnabled = false
+        show("Connecting...", null)
+        onConnect(name, url, key) { message, ok ->
+            connect.isEnabled = true
+            show(message, ok)
+        }
+    }
+
+    private fun show(message: String, ok: Boolean?) {
+        result.text = message
+        result.setTextColor(
+            when (ok) {
+                true -> Ui.GREEN
+                false -> Ui.RED
+                null -> Ui.MUTED
+            }
+        )
+    }
+}
+
+/** Connection and playback status: CMS contact, errors, device IP address and so on. */
+class XiboStatusScreen(
+    context: Context,
+    private val config: XiboConfig,
+    private val status: XiboStatus,
+    private val library: XiboLibrary,
+    onCheckNow: () -> Unit,
+    onSettings: () -> Unit,
+    onClose: () -> Unit
+) : ScrollView(context) {
+    private val rows = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    val firstButton: Button
+    private val timeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+
+    init {
+        setBackgroundColor(Ui.BG)
+        val column = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(Ui.dp(context, 64), Ui.dp(context, 24), Ui.dp(context, 64), Ui.dp(context, 24))
+        }
+        addView(column, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        column.addView(Ui.text(context, "Status", 30f, bold = true))
+
+        val buttons = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        firstButton = Ui.button(context, "Close", onClick = onClose)
+        buttons.addView(firstButton)
+        buttons.addView(Ui.button(context, "Check now", primary = false, onClick = onCheckNow), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = Ui.dp(context, 12) })
+        buttons.addView(Ui.button(context, "Settings", primary = false, onClick = onSettings), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = Ui.dp(context, 12) })
+        column.addView(buttons, Ui.match().apply { topMargin = Ui.dp(context, 12); bottomMargin = Ui.dp(context, 12) })
+        column.addView(rows, Ui.match())
+        refresh()
+    }
+
+    private fun ago(timeMs: Long): String {
+        if (timeMs <= 0L) return "never"
+        val seconds = ((System.currentTimeMillis() - timeMs) / 1000).coerceAtLeast(0)
+        val relative = when {
+            seconds < 60 -> "$seconds s ago"
+            seconds < 3600 -> "${seconds / 60} min ago"
+            seconds < 86400 -> "${seconds / 3600} h ago"
+            else -> "${seconds / 86400} d ago"
+        }
+        return "${timeFormat.format(timeMs)}  ($relative)"
+    }
+
+    private fun section(title: String) {
+        rows.addView(Ui.text(rows.context, title, 20f, Ui.BLUE, bold = true), Ui.match().apply { topMargin = Ui.dp(rows.context, 16); bottomMargin = Ui.dp(rows.context, 4) })
+    }
+
+    private fun row(label: String, value: CharSequence, valueColor: Int = Color.WHITE) {
+        val context = rows.context
+        val line = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        line.addView(Ui.text(context, label, 16f, Ui.MUTED), LinearLayout.LayoutParams(Ui.dp(context, 260), ViewGroup.LayoutParams.WRAP_CONTENT))
+        line.addView(Ui.text(context, value, 16f, valueColor), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        rows.addView(line, Ui.match().apply { topMargin = Ui.dp(context, 3) })
+    }
+
+    /** Rebuilds the rows with the current values; called about once a second while the screen is open. */
+    fun refresh() {
+        rows.removeAllViews()
+        val now = System.currentTimeMillis()
+
+        section("Connection")
+        val (stateText, stateColor) = when (status.state) {
+            XiboStatus.State.CONNECTED -> "Connected" to Ui.GREEN
+            XiboStatus.State.WAITING_AUTHORISATION -> "Waiting for authorisation in the CMS" to Ui.ORANGE
+            XiboStatus.State.ERROR -> "Connection problem" to Ui.RED
+            XiboStatus.State.CONNECTING -> "Connecting..." to Ui.MUTED
+            XiboStatus.State.NOT_CONFIGURED -> "Not configured" to Ui.MUTED
+        }
+        val stateLine = SpannableStringBuilder("● ").append(stateText)
+        stateLine.setSpan(ForegroundColorSpan(stateColor), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        row("State", stateLine)
+        if (status.message.isNotBlank()) row("Details", status.message)
+        row("CMS address", config.cmsUrl.ifBlank { "-" })
+        row("Display name", config.displayName)
+        row("Last contact with CMS", ago(status.lastContactMs))
+        row("Last full sync", ago(status.lastFullSyncMs))
+        row("Last attempt", if (status.syncing) "syncing now..." else ago(status.lastAttemptMs))
+        val nextIn = ((status.nextCheckMs - now) / 1000)
+        row("Next check", if (status.syncing) "-" else if (status.nextCheckMs <= 0L) "-" else if (nextIn <= 0) "now" else "in $nextIn s")
+
+        section("Playback")
+        row("Now playing", status.currentLayout.ifBlank { "nothing" })
+        row("Downloading", status.downloading ?: "-")
+
+        section("Device")
+        val addresses = DeviceInfo.ipAddresses()
+        row("IP address", if (addresses.isEmpty()) "no network address" else addresses.joinToString("\n"))
+        row("Hardware key", config.hardwareKey)
+        row("Android", "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.MANUFACTURER} ${Build.MODEL}")
+        row("Player version", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+        row("CMS time zone", config.timezone)
+        row("Content", DeviceInfo.directorySize(library.dir) + ", storage " + DeviceInfo.freeSpace(library.dir))
+
+        section("Recent errors")
+        val errors = status.recentErrors().take(8)
+        if (errors.isEmpty()) {
+            row("", "none")
+        } else {
+            errors.forEach { row(timeFormat.format(it.timeMs), it.message, Ui.RED) }
+        }
+    }
+}

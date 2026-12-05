@@ -5,7 +5,8 @@ import android.util.Log
 /** One round of talking to the CMS: register, learn the schedule, download what is missing. */
 class XiboSync(
     private val config: XiboConfig,
-    private val library: XiboLibrary
+    private val library: XiboLibrary,
+    private val status: XiboStatus
 ) {
     interface Listener {
         fun onStatus(message: String)
@@ -31,22 +32,37 @@ class XiboSync(
 
     /** Never throws; problems are reported through [Listener.onStatus] and the log. */
     fun run(listener: Listener): Outcome {
+        status.syncing = true
+        status.lastAttemptMs = System.currentTimeMillis()
         return try {
             sync(listener)
         } catch (e: Exception) {
             Log.e(TAG, "sync failed", e)
-            listener.onStatus("ارتباط با CMS ناموفق بود: ${e.message}")
+            val text = "Cannot reach the CMS: ${e.message}"
+            status.state = XiboStatus.State.ERROR
+            status.message = text
+            status.addError(text)
+            listener.onStatus(text)
             Outcome.FAILED
+        } finally {
+            status.syncing = false
+            status.downloading = null
         }
     }
 
     private fun sync(listener: Listener): Outcome {
         val settings = XiboParsers.parseDisplaySettings(client.registerDisplay())
+        status.lastContactMs = System.currentTimeMillis()
         if (settings.code != "READY") {
             Log.w(TAG, "display not ready: ${settings.code} ${settings.message}")
-            listener.onStatus("در انتظار تأیید در CMS (${settings.code}): ${settings.message}")
+            val text = "Waiting for authorisation in the CMS (${settings.code}): ${settings.message}"
+            status.state = XiboStatus.State.WAITING_AUTHORISATION
+            status.message = text
+            listener.onStatus(text)
             return Outcome.NOT_READY
         }
+        status.state = XiboStatus.State.CONNECTED
+        status.message = ""
         settings.timezone?.let { config.timezone = it }
         settings.collectIntervalSec?.let { config.collectIntervalSec = it }
 
@@ -61,12 +77,16 @@ class XiboSync(
             if (library.isUpToDate(entry)) return
             try {
                 Log.i(TAG, "downloading ${entry.saveAs} (${entry.size} bytes)")
+                status.downloading = "${entry.saveAs} (${entry.size / 1024} KB)"
                 library.download(entry)
                 Log.i(TAG, "downloaded ${entry.saveAs}")
                 listener.onContentChanged()
             } catch (e: Exception) {
                 failures++
                 Log.e(TAG, "download of ${entry.saveAs} failed: ${e.message}")
+                status.addError("Download of ${entry.saveAs} failed: ${e.message}")
+            } finally {
+                status.downloading = null
             }
         }
 
@@ -78,10 +98,15 @@ class XiboSync(
         }
         files.filter { it.type == "media" }.sortedBy { it.size }.forEach { fetch(it) }
 
-        listener.onStatus(
-            if (failures == 0) "همگام‌سازی کامل شد" else "$failures فایل دانلود نشد؛ بعداً دوباره تلاش می‌شود"
-        )
-        return if (failures == 0) Outcome.OK else Outcome.FAILED
+        if (failures == 0) {
+            status.lastFullSyncMs = System.currentTimeMillis()
+            status.message = ""
+            listener.onStatus("Sync complete")
+            return Outcome.OK
+        }
+        status.message = "$failures file(s) could not be downloaded; will retry"
+        listener.onStatus(status.message)
+        return Outcome.FAILED
     }
 
     /** HTML widgets (text, image elements...) are rendered by the CMS; keep a local copy of each page. */
@@ -106,6 +131,7 @@ class XiboSync(
             true
         } catch (e: Exception) {
             Log.e(TAG, "widget page ${entry.layoutId}/${entry.regionId}/${entry.mediaId} failed: ${e.message}")
+            status.addError("Widget page ${entry.layoutId}/${entry.regionId}/${entry.mediaId} failed: ${e.message}")
             false
         }
     }

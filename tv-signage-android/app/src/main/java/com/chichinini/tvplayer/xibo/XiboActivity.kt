@@ -1,7 +1,6 @@
 package com.chichinini.tvplayer.xibo
 
 import android.annotation.SuppressLint
-import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -21,10 +20,8 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
-import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -48,10 +45,16 @@ class XiboActivity : android.app.Activity() {
     private lateinit var config: XiboConfig
     private lateinit var library: XiboLibrary
     private lateinit var sync: XiboSync
+    private lateinit var status: XiboStatus
 
     private lateinit var root: FrameLayout
     private lateinit var layoutHost: FrameLayout
     private lateinit var statusView: TextView
+    private lateinit var overlayHost: FrameLayout
+
+    private enum class Overlay { NONE, BAR, STATUS, SETUP }
+    private var overlay = Overlay.NONE
+    private var statusScreen: XiboStatusScreen? = null
 
     @Volatile private var schedule: Schedule? = null
     private var currentLayoutId: Int? = null
@@ -64,6 +67,13 @@ class XiboActivity : android.app.Activity() {
 
     private val advanceRunnable = Runnable { advance() }
     private val hideStatus = Runnable { statusView.visibility = View.GONE }
+    private val hideBar = Runnable { if (overlay == Overlay.BAR) closeOverlay() }
+    private val refreshStatusScreen = object : Runnable {
+        override fun run() {
+            statusScreen?.refresh()
+            if (statusScreen != null) main.postDelayed(this, 1_000)
+        }
+    }
 
     private val syncRunnable = object : Runnable {
         override fun run() {
@@ -73,6 +83,7 @@ class XiboActivity : android.app.Activity() {
                 // While waiting for authorisation, or after an error, look again soon.
                 if (sync.run(syncListener) != XiboSync.Outcome.OK) delaySec = RETRY_SECONDS
             }
+            status.nextCheckMs = System.currentTimeMillis() + delaySec * 1000L
             syncHandler.postDelayed(this, delaySec * 1000L)
         }
     }
@@ -100,7 +111,9 @@ class XiboActivity : android.app.Activity() {
 
         config = XiboConfig(this)
         library = XiboLibrary(this)
-        sync = XiboSync(config, library)
+        status = XiboStatus(this)
+        sync = XiboSync(config, library, status)
+        status.state = if (config.isConfigured) XiboStatus.State.CONNECTING else XiboStatus.State.NOT_CONFIGURED
         applyIntentExtras(intent)
         schedule = sync.loadSavedSchedule()
 
@@ -115,10 +128,12 @@ class XiboActivity : android.app.Activity() {
             visibility = View.GONE
         }
         root.addView(statusView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START))
+        overlayHost = FrameLayout(this)
+        root.addView(overlayHost, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         setContentView(root)
         hideSystemBars()
 
-        if (!config.isConfigured) showConfigDialog()
+        if (!config.isConfigured) showSetup()
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -157,9 +172,23 @@ class XiboActivity : android.app.Activity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_SETTINGS) {
-            showConfigDialog()
-            return true
+        if (overlay != Overlay.NONE) {
+            if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_ESCAPE) {
+                closeOverlay()
+                return true
+            }
+            if (overlay == Overlay.BAR) {
+                main.removeCallbacks(hideBar)
+                main.postDelayed(hideBar, BAR_SECONDS * 1000L)
+            }
+            return super.onKeyDown(keyCode, event)
+        }
+        when (keyCode) {
+            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SETTINGS, KeyEvent.KEYCODE_DPAD_CENTER,
+            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_INFO -> {
+                showActionBar()
+                return true
+            }
         }
         return super.onKeyDown(keyCode, event)
     }
@@ -183,26 +212,83 @@ class XiboActivity : android.app.Activity() {
         return changed
     }
 
-    private fun showConfigDialog() {
-        val url = EditText(this).apply { hint = "http://cms-address"; setText(config.cmsUrl); setSingleLine() }
-        val key = EditText(this).apply { hint = "CMS key"; setText(config.cmsKey); setSingleLine() }
-        val name = EditText(this).apply { hint = "Display name"; setText(config.displayName); setSingleLine() }
-        val form = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(48, 24, 48, 0)
-            addView(url); addView(key); addView(name)
-        }
-        AlertDialog.Builder(this)
-            .setTitle("CMS")
-            .setView(form)
-            .setPositiveButton("OK") { _, _ ->
-                config.cmsUrl = url.text.toString()
-                config.cmsKey = key.text.toString()
-                config.displayName = name.text.toString()
-                restartSyncLoop()
+    // ---------------------------------------------------------------- overlays (bar, status, setup)
+
+    private fun closeOverlay() {
+        main.removeCallbacks(hideBar)
+        main.removeCallbacks(refreshStatusScreen)
+        statusScreen = null
+        overlay = Overlay.NONE
+        overlayHost.removeAllViews()
+        hideSystemBars()
+    }
+
+    /** MENU / OK on the remote: bar with STATUS, SETTINGS and HIDE over the playing content. */
+    private fun showActionBar() {
+        closeOverlay()
+        val bar = XiboActionBar(
+            this,
+            onHide = { closeOverlay() },
+            onStatus = { showStatusScreen() },
+            onSettings = { showSetup() }
+        )
+        overlayHost.addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
+        overlay = Overlay.BAR
+        bar.firstButton.requestFocus()
+        main.postDelayed(hideBar, BAR_SECONDS * 1000L)
+    }
+
+    private fun showStatusScreen() {
+        closeOverlay()
+        val screen = XiboStatusScreen(
+            this, config, status, library,
+            onCheckNow = { startSyncLoop() },
+            onSettings = { showSetup() },
+            onClose = { closeOverlay() }
+        )
+        overlayHost.addView(screen, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        statusScreen = screen
+        overlay = Overlay.STATUS
+        screen.firstButton.requestFocus()
+        main.postDelayed(refreshStatusScreen, 1_000)
+    }
+
+    private fun showSetup() {
+        closeOverlay()
+        val screen = XiboSetupScreen(
+            this, config,
+            onConnect = { name, url, key, report -> verifyConnection(name, url, key, report) },
+            onClose = { closeOverlay() }
+        )
+        overlayHost.addView(screen, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        overlay = Overlay.SETUP
+        screen.firstField.requestFocus()
+    }
+
+    /** Saves the entered details, checks that the CMS answers, then starts the normal sync loop. */
+    private fun verifyConnection(name: String, url: String, key: String, report: (String, Boolean) -> Unit) {
+        config.displayName = name
+        config.cmsUrl = url
+        config.cmsKey = key
+        syncHandler.post {
+            try {
+                val settings = XiboParsers.parseDisplaySettings(XmdsClient(config).registerDisplay())
+                val message = if (settings.code == "READY") {
+                    "Connected. This display is authorised."
+                } else {
+                    "Connected. This display now waits for authorisation in the CMS (Displays > Authorise)."
+                }
+                main.post {
+                    report(message, true)
+                    if (status.state == XiboStatus.State.NOT_CONFIGURED) status.state = XiboStatus.State.CONNECTING
+                    main.postDelayed({ if (overlay == Overlay.SETUP) closeOverlay() }, 2_500)
+                    startSyncLoop()
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "connection test failed: ${e.message}")
+                main.post { report("Cannot connect: ${e.message}", false) }
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+        }
     }
 
     private fun startSyncLoop() {
@@ -274,8 +360,8 @@ class XiboActivity : android.app.Activity() {
         if (next == null) {
             if (currentLayoutId != null) tearDownLayout()
             setStatus(
-                if (config.isConfigured) "محتوایی برای پخش نیست؛ در انتظار دانلود از CMS..."
-                else "آدرس و کلید CMS را وارد کنید (دکمه‌ی منو)",
+                if (config.isConfigured) "Nothing to play yet; waiting for content from the CMS..."
+                else "Enter the CMS address and key (MENU key)",
                 sticky = true
             )
             main.postDelayed(advanceRunnable, 10_000)
@@ -297,6 +383,7 @@ class XiboActivity : android.app.Activity() {
         regionPlayers = emptyList()
         layoutHost.removeAllViews()
         currentLayoutId = null
+        status.currentLayout = ""
     }
 
     private fun showLayout(layoutId: Int) {
@@ -330,7 +417,8 @@ class XiboActivity : android.app.Activity() {
         }
         currentLayoutId = layoutId
         regionPlayers = players
-        setStatus("پخش Layout $layoutId", sticky = false)
+        status.currentLayout = "Layout $layoutId"
+        setStatus("Playing layout $layoutId", sticky = false)
         players.forEach { it.start() }
     }
 
@@ -512,5 +600,6 @@ class XiboActivity : android.app.Activity() {
     companion object {
         private const val TAG = "XIBO_PLAYER"
         private const val RETRY_SECONDS = 30
+        private const val BAR_SECONDS = 30
     }
 }
