@@ -14,6 +14,7 @@ import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
@@ -134,6 +135,7 @@ class XiboActivity : android.app.Activity() {
         hideSystemBars()
 
         if (!config.isConfigured) showSetup()
+        else setStatus("Press MENU or OK on the remote for status and settings", sticky = false)
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -171,6 +173,29 @@ class XiboActivity : android.app.Activity() {
         if (hasFocus) hideSystemBars()
     }
 
+    private fun isBarKey(keyCode: Int): Boolean = when (keyCode) {
+        KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SETTINGS, KeyEvent.KEYCODE_DPAD_CENTER,
+        KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_INFO -> true
+        else -> false
+    }
+
+    // Handled before any view (a playing WebView would otherwise swallow OK).
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (overlay == Overlay.NONE && event.action == KeyEvent.ACTION_DOWN && isBarKey(event.keyCode)) {
+            showActionBar()
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (overlay == Overlay.NONE && ev.action == MotionEvent.ACTION_UP) {
+            showActionBar()
+            return true
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (overlay != Overlay.NONE) {
             if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_ESCAPE) {
@@ -182,13 +207,6 @@ class XiboActivity : android.app.Activity() {
                 main.postDelayed(hideBar, BAR_SECONDS * 1000L)
             }
             return super.onKeyDown(keyCode, event)
-        }
-        when (keyCode) {
-            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SETTINGS, KeyEvent.KEYCODE_DPAD_CENTER,
-            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_INFO -> {
-                showActionBar()
-                return true
-            }
         }
         return super.onKeyDown(keyCode, event)
     }
@@ -571,6 +589,8 @@ class XiboActivity : android.app.Activity() {
             val view = WebView(this@XiboActivity)
             webView = view
             view.setBackgroundColor(Color.TRANSPARENT)
+            view.isFocusable = false
+            view.isFocusableInTouchMode = false
             view.settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
