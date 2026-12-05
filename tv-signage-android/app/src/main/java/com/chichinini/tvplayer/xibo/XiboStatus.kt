@@ -21,6 +21,10 @@ class XiboStatus(context: Context) {
     @Volatile var nextCheckMs: Long = 0L
     @Volatile var downloading: String? = null
     @Volatile var currentLayout: String = ""
+    @Volatile var currentLayoutId: Int = 0
+
+    /** Errors newer than this have already been sent to the CMS log. */
+    @Volatile var logsSentUntilMs: Long = 0L
 
     /** Last time the CMS answered at all. */
     @Volatile var lastContactMs: Long = prefs.getLong("last_contact", 0L)
@@ -71,6 +75,31 @@ object DeviceInfo {
         }
         return result
     }
+
+    /**
+     * Real hardware address of the Ethernet or Wi-Fi interface (needed for Wake on LAN in the CMS).
+     * Newer Android versions hide it from apps; then a placeholder is reported.
+     */
+    fun macAddress(): String {
+        val names = listOf("eth0", "wlan0")
+        for (name in names) {
+            val mac = try {
+                NetworkInterface.getByName(name)?.hardwareAddress?.joinToString(":") { "%02x".format(it) }
+            } catch (e: Exception) {
+                null
+            } ?: try {
+                File("/sys/class/net/$name/address").takeIf { it.isFile }?.readText()?.trim()
+            } catch (e: Exception) {
+                null
+            }
+            if (!mac.isNullOrBlank() && mac != "02:00:00:00:00:00" && mac != "00:00:00:00:00:00") return mac
+        }
+        return "00:00:00:00:00:00"
+    }
+
+    fun totalSpaceBytes(dir: File): Long = try { StatFs(dir.absolutePath).totalBytes } catch (e: Exception) { 0L }
+
+    fun availableSpaceBytes(dir: File): Long = try { StatFs(dir.absolutePath).availableBytes } catch (e: Exception) { 0L }
 
     fun freeSpace(dir: File): String = try {
         val stat = StatFs(dir.absolutePath)

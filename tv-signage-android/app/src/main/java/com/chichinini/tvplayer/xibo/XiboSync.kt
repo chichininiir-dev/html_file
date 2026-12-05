@@ -13,6 +13,8 @@ class XiboSync(
         fun onSchedule(schedule: Schedule)
         /** A file (or widget page) finished downloading; something waiting for content can retry. */
         fun onContentChanged()
+        /** The CMS asked for a screenshot ("Request Screen Shot"); answer with [XiboSync.submitScreenShot]. */
+        fun onScreenShotRequested()
     }
 
     private val client = XmdsClient(config)
@@ -61,12 +63,26 @@ class XiboSync(
             listener.onStatus(text)
             return Outcome.NOT_READY
         }
+        // "Transfer to another CMS": the CMS hands out the new address and key.
+        if (!settings.newCmsAddress.isNullOrBlank()) {
+            val text = "Moving to another CMS: ${settings.newCmsAddress}"
+            Log.w(TAG, text)
+            config.cmsUrl = settings.newCmsAddress
+            settings.newCmsKey?.let { config.cmsKey = it }
+            status.state = XiboStatus.State.CONNECTING
+            status.message = text
+            status.addError(text)
+            listener.onStatus(text)
+            return Outcome.NOT_READY
+        }
         status.state = XiboStatus.State.CONNECTED
         status.message = ""
         settings.timezone?.let { config.timezone = it }
         settings.collectIntervalSec?.let { config.collectIntervalSec = it }
 
-        val files = XiboParsers.parseRequiredFiles(client.requiredFiles())
+        val requiredXml = client.requiredFiles()
+        val files = XiboParsers.parseRequiredFiles(requiredXml)
+        purge(XiboParsers.parsePurgeList(requiredXml), listener)
         val scheduleXml = client.schedule()
         library.file(SCHEDULE_FILE).writeText(scheduleXml, Charsets.UTF_8)
         listener.onSchedule(XiboParsers.parseSchedule(scheduleXml, config.timezone))
@@ -98,6 +114,9 @@ class XiboSync(
         }
         files.filter { it.type == "media" }.sortedBy { it.size }.forEach { fetch(it) }
 
+        reportToCms(files)
+        if (settings.screenShotRequested) listener.onScreenShotRequested()
+
         if (failures == 0) {
             status.lastFullSyncMs = System.currentTimeMillis()
             status.message = ""
@@ -107,6 +126,83 @@ class XiboSync(
         status.message = "$failures file(s) could not be downloaded; will retry"
         listener.onStatus(status.message)
         return Outcome.FAILED
+    }
+
+    /** Removes files the CMS no longer wants (it lists them in RequiredFiles). */
+    private fun purge(names: List<String>, listener: Listener) {
+        var removed = false
+        for (name in names) {
+            // Only plain file names inside the library; never follow a path.
+            if (name.contains('/') || name.contains('\\') || name == SCHEDULE_FILE) continue
+            val target = library.file(name)
+            if (target.isFile && target.delete()) {
+                Log.i(TAG, "purged $name")
+                removed = true
+            }
+        }
+        if (removed) listener.onContentChanged()
+    }
+
+    /** Status, file inventory and recent errors for the CMS Displays page. Failures here are not fatal. */
+    private fun reportToCms(files: List<RequiredFile>) {
+        try {
+            val json = org.json.JSONObject()
+                .put("currentLayoutId", status.currentLayoutId)
+                .put("availableSpace", DeviceInfo.availableSpaceBytes(library.dir))
+                .put("totalSpace", DeviceInfo.totalSpaceBytes(library.dir))
+                .put("deviceName", config.displayName)
+                .put("timeZone", config.timezone)
+                .put("lastCommandSuccess", true)
+            client.notifyStatus(json.toString())
+
+            val now = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+            val xml = StringBuilder("<files>")
+            for (entry in files) {
+                if (entry.type != "layout" && entry.type != "media") continue
+                val local = library.file(entry.saveAs)
+                val complete = local.isFile && local.length() == entry.size
+                xml.append("<file type=\"").append(entry.type).append("\" id=\"").append(entry.id)
+                    .append("\" complete=\"").append(if (complete) 1 else 0)
+                    .append("\" md5=\"").append(entry.md5)
+                    .append("\" lastChecked=\"").append(now).append("\"/>")
+            }
+            xml.append("</files>")
+            client.mediaInventory(xml.toString())
+        } catch (e: Exception) {
+            Log.w(TAG, "status report failed: ${e.message}")
+        }
+        sendLogs()
+    }
+
+    private fun sendLogs() {
+        try {
+            val fresh = status.recentErrors().filter { it.timeMs > status.logsSentUntilMs }
+            if (fresh.isEmpty()) return
+            val format = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
+            val xml = StringBuilder("<logs>")
+            for (entry in fresh.reversed()) {
+                xml.append("<log date=\"").append(format.format(java.util.Date(entry.timeMs)))
+                    .append("\" category=\"error\" type=\"PLAYER\" message=\"")
+                    .append(entry.message.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;"))
+                    .append("\"/>")
+            }
+            xml.append("</logs>")
+            client.submitLog(xml.toString())
+            status.logsSentUntilMs = fresh.maxOf { it.timeMs }
+        } catch (e: Exception) {
+            Log.w(TAG, "log upload failed: ${e.message}")
+        }
+    }
+
+    /** Sends a screenshot (PNG bytes) to the CMS. Call from the sync thread. */
+    fun submitScreenShot(png: ByteArray) {
+        try {
+            client.submitScreenShot(android.util.Base64.encodeToString(png, android.util.Base64.NO_WRAP))
+            Log.i(TAG, "screenshot sent (${png.size} bytes)")
+        } catch (e: Exception) {
+            Log.w(TAG, "screenshot upload failed: ${e.message}")
+            status.addError("Screenshot upload failed: ${e.message}")
+        }
     }
 
     /** HTML widgets (text, image elements...) are rendered by the CMS; keep a local copy of each page. */
@@ -128,11 +224,24 @@ class XiboSync(
                 Log.i(TAG, "widget page saved: ${target.name}")
                 listener.onContentChanged()
             }
+            warnAboutMissingScripts(target, html)
             true
         } catch (e: Exception) {
             Log.e(TAG, "widget page ${entry.layoutId}/${entry.regionId}/${entry.mediaId} failed: ${e.message}")
             status.addError("Widget page ${entry.layoutId}/${entry.regionId}/${entry.mediaId} failed: ${e.message}")
             false
+        }
+    }
+
+    /** Widget pages load helper scripts (pdf.worker.js...) from the library; note when one is not there. */
+    private fun warnAboutMissingScripts(page: java.io.File, html: String) {
+        for (match in Regex("src=\"([A-Za-z0-9_.\\-]+\\.js)\"").findAll(html)) {
+            val script = match.groupValues[1]
+            if (!library.file(script).isFile) {
+                val text = "${page.name} needs $script, which the CMS did not provide"
+                Log.w(TAG, text)
+                if (status.recentErrors().none { it.message == text }) status.addError(text)
+            }
         }
     }
 

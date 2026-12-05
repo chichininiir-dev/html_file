@@ -24,7 +24,7 @@ class XmdsClient(private val config: XiboConfig) {
             "clientVersion" to BuildConfig.VERSION_NAME,
             "clientCode" to BuildConfig.VERSION_CODE.toString(),
             "operatingSystem" to "Android ${Build.VERSION.RELEASE}",
-            "macAddress" to "00:00:00:00:00:00",
+            "macAddress" to DeviceInfo.macAddress(),
             "xmrChannel" to "",
             "xmrPubKey" to "",
             // This is not one of Xibo's commercially licensed players.
@@ -44,15 +44,42 @@ class XmdsClient(private val config: XiboConfig) {
         return call("GetResource", params)
     }
 
+    /** Tells the CMS what is on screen and how much space is left (shown in the Displays grid). */
+    fun notifyStatus(statusJson: String): String {
+        val params = base()
+        params["status"] = statusJson
+        return call("NotifyStatus", params)
+    }
+
+    /** Lists the files held locally, so the CMS can show what is downloaded. */
+    fun mediaInventory(inventoryXml: String): String {
+        val params = base()
+        params["mediaInventory"] = inventoryXml
+        return call("MediaInventory", params)
+    }
+
+    fun submitLog(logXml: String): String {
+        val params = base()
+        params["logXml"] = logXml
+        return call("SubmitLog", params)
+    }
+
+    /** [pngBase64] is sent as xsd:base64Binary, as the CMS expects. */
+    fun submitScreenShot(pngBase64: String): String {
+        val params = base()
+        params["screenShot"] = pngBase64
+        return call("SubmitScreenShot", params, mapOf("screenShot" to "xsd:base64Binary"))
+    }
+
     private fun base(): LinkedHashMap<String, String> = linkedMapOf(
         "serverKey" to config.cmsKey,
         "hardwareKey" to config.hardwareKey
     )
 
-    private fun call(method: String, params: Map<String, String>): String {
+    private fun call(method: String, params: Map<String, String>, types: Map<String, String> = emptyMap()): String {
         val body = StringBuilder()
         for ((name, value) in params) {
-            body.append('<').append(name).append(" xsi:type=\"xsd:string\">")
+            body.append('<').append(name).append(" xsi:type=\"").append(types[name] ?: "xsd:string").append("\">")
                 .append(escape(value))
                 .append("</").append(name).append('>')
         }

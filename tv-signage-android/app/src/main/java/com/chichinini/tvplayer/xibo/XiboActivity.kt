@@ -4,14 +4,18 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.util.TypedValue
+import android.view.PixelCopy
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -29,6 +33,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.Executors
 
@@ -52,6 +57,13 @@ class XiboActivity : android.app.Activity() {
     private lateinit var layoutHost: FrameLayout
     private lateinit var statusView: TextView
     private lateinit var overlayHost: FrameLayout
+
+    // Start-up logo (assets/logo.png), shown in the middle of the screen until content plays.
+    private var splashHost: FrameLayout? = null
+    private val splashStartMs = SystemClock.elapsedRealtime()
+    private val hideSplashRunnable = Runnable {
+        splashHost?.animate()?.alpha(0f)?.setDuration(600)?.withEndAction { splashHost?.visibility = View.GONE }?.start()
+    }
 
     private enum class Overlay { NONE, BAR, STATUS, SETUP }
     private var overlay = Overlay.NONE
@@ -103,6 +115,10 @@ class XiboActivity : android.app.Activity() {
             contentVersion.incrementAndGet()
             main.post { if (currentLayoutId == null) advance() }
         }
+
+        override fun onScreenShotRequested() {
+            main.post { captureScreenShot() }
+        }
     }
 
     @SuppressLint("SetTextI18n")
@@ -121,6 +137,7 @@ class XiboActivity : android.app.Activity() {
         root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         layoutHost = FrameLayout(this)
         root.addView(layoutHost, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        buildSplash()
         statusView = TextView(this).apply {
             setTextColor(Color.WHITE)
             setBackgroundColor(0x99000000.toInt())
@@ -228,6 +245,85 @@ class XiboActivity : android.app.Activity() {
         intent.getStringExtra("cms_key")?.let { config.cmsKey = it; changed = true }
         intent.getStringExtra("display_name")?.let { config.displayName = it; changed = true }
         return changed
+    }
+
+    // ---------------------------------------------------------------- start-up logo
+
+    private fun loadLogo(): Bitmap? {
+        for (name in listOf("logo.png", "logo.webp", "logo.jpg")) {
+            try {
+                assets.open(name).use { return BitmapFactory.decodeStream(it) }
+            } catch (e: Exception) {
+                // try the next name
+            }
+        }
+        return null
+    }
+
+    private fun buildSplash() {
+        val logo = loadLogo() ?: return
+        val metrics = resources.displayMetrics
+        val host = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        val image = ImageView(this).apply {
+            setImageBitmap(logo)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        // The logo takes at most half of the screen width and height, in the centre.
+        val params = FrameLayout.LayoutParams(metrics.widthPixels / 2, metrics.heightPixels / 2, Gravity.CENTER)
+        host.addView(image, params)
+        root.addView(host, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        splashHost = host
+    }
+
+    private fun showSplash() {
+        val host = splashHost ?: return
+        main.removeCallbacks(hideSplashRunnable)
+        host.animate().cancel()
+        host.alpha = 1f
+        host.visibility = View.VISIBLE
+    }
+
+    /** Fades the logo out, but not before it has been on screen for a short while. */
+    private fun hideSplash() {
+        if (splashHost == null) return
+        main.removeCallbacks(hideSplashRunnable)
+        val wait = SPLASH_MIN_MS - (SystemClock.elapsedRealtime() - splashStartMs)
+        main.postDelayed(hideSplashRunnable, wait.coerceAtLeast(0L))
+    }
+
+    // ---------------------------------------------------------------- screenshot for the CMS
+
+    private fun captureScreenShot() {
+        val view = window.decorView
+        val width = view.width
+        val height = view.height
+        if (width <= 0 || height <= 0) return
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            PixelCopy.request(window, bitmap, { result ->
+                if (result == PixelCopy.SUCCESS) sendScreenShot(bitmap)
+                else Log.w(TAG, "screenshot failed (PixelCopy $result)")
+            }, main)
+        } else {
+            view.draw(Canvas(bitmap))
+            sendScreenShot(bitmap)
+        }
+    }
+
+    private fun sendScreenShot(full: Bitmap) {
+        decodeExecutor.execute {
+            try {
+                val targetWidth = minOf(full.width, 960)
+                val targetHeight = full.height * targetWidth / full.width
+                val small = Bitmap.createScaledBitmap(full, targetWidth, targetHeight, true)
+                val out = ByteArrayOutputStream()
+                small.compress(Bitmap.CompressFormat.PNG, 100, out)
+                val bytes = out.toByteArray()
+                syncHandler.post { sync.submitScreenShot(bytes) }
+            } catch (e: Exception) {
+                Log.w(TAG, "screenshot encode failed: ${e.message}")
+            }
+        }
     }
 
     // ---------------------------------------------------------------- overlays (bar, status, setup)
@@ -342,7 +438,12 @@ class XiboActivity : android.app.Activity() {
                 if (media.render == "html") {
                     needsHtml = true
                     if (!library.file(XiboSync.resourceFileName(layoutId.toString(), region.id, media.id)).isFile) return false
-                } else {
+                    // PDF pages read their document from the library.
+                    if (media.type == "pdf") {
+                        val uri = media.options["uri"]
+                        if (!uri.isNullOrBlank() && !library.file(uri).isFile) return false
+                    }
+                } else if (media.type != "webpage") {
                     val uri = media.options["uri"]
                     if (!uri.isNullOrBlank() && !library.file(uri).isFile) return false
                 }
@@ -377,6 +478,7 @@ class XiboActivity : android.app.Activity() {
         val next = chooseNext()
         if (next == null) {
             if (currentLayoutId != null) tearDownLayout()
+            showSplash()
             setStatus(
                 if (config.isConfigured) "Nothing to play yet; waiting for content from the CMS..."
                 else "Enter the CMS address and key (MENU key)",
@@ -402,6 +504,7 @@ class XiboActivity : android.app.Activity() {
         layoutHost.removeAllViews()
         currentLayoutId = null
         status.currentLayout = ""
+        status.currentLayoutId = 0
     }
 
     private fun showLayout(layoutId: Int) {
@@ -436,8 +539,10 @@ class XiboActivity : android.app.Activity() {
         currentLayoutId = layoutId
         regionPlayers = players
         status.currentLayout = "Layout $layoutId"
+        status.currentLayoutId = layoutId
         setStatus("Playing layout $layoutId", sticky = false)
         players.forEach { it.start() }
+        hideSplash()
     }
 
     private fun parseColor(text: String): Int = try {
@@ -501,6 +606,8 @@ class XiboActivity : android.app.Activity() {
                 media.render == "html" -> showHtml(media)
                 media.type == "video" -> showVideo(media)
                 media.type == "image" -> showImage(media, myToken)
+                media.type == "audio" -> showAudio(media)
+                media.type == "webpage" -> showWebPage(media)
                 else -> {
                     Log.w(TAG, "unsupported media type ${media.type}; skipped")
                     main.postDelayed(next, 1_000)
@@ -513,7 +620,7 @@ class XiboActivity : android.app.Activity() {
 
         private fun showImage(media: XlfMedia, myToken: Int) {
             val file = library.file(media.options["uri"].orEmpty())
-            val stretch = media.options["scaleType"] == "stretch"
+            val scaleType = media.options["scaleType"]
             decodeExecutor.execute {
                 val bitmap = decodeScaled(file, pxWidth, pxHeight)
                 main.post {
@@ -528,12 +635,17 @@ class XiboActivity : android.app.Activity() {
                     }
                     val view = ImageView(this@XiboActivity).apply {
                         setImageBitmap(bitmap)
-                        scaleType = if (stretch) ImageView.ScaleType.FIT_XY else ImageView.ScaleType.FIT_CENTER
+                        this.scaleType = when (scaleType) {
+                            "stretch" -> ImageView.ScaleType.FIT_XY
+                            "fill" -> ImageView.ScaleType.CENTER_CROP
+                            else -> ImageView.ScaleType.FIT_CENTER
+                        }
                         alpha = 0f
                     }
                     container.addView(view, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                     view.animate().alpha(1f).setDuration(500).start()
-                    main.postDelayed(next, secondsFor(media) * 1000L)
+                    // A region with one picture just keeps showing it.
+                    if (region.media.size > 1) main.postDelayed(next, secondsFor(media) * 1000L)
                 }
             }
         }
@@ -604,7 +716,84 @@ class XiboActivity : android.app.Activity() {
             view.webViewClient = WebViewClient()
             container.addView(view, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             view.loadUrl("file://" + page.absolutePath)
-            main.postDelayed(next, secondsFor(media) * 1000L)
+            // A region with one widget keeps it running (clocks, tickers...) instead of reloading it.
+            if (region.media.size > 1) main.postDelayed(next, secondsFor(media) * 1000L)
+        }
+
+        private fun showAudio(media: XlfMedia) {
+            val file = library.file(media.options["uri"].orEmpty())
+            val exo = ExoPlayer.Builder(this@XiboActivity).build()
+            player = exo
+            exo.volume = if (media.options["mute"] == "1") 0f else 1f
+            exo.addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(state: Int) {
+                    if (state == Player.STATE_ENDED && !stopped) {
+                        if (region.media.size == 1) {
+                            exo.seekTo(0)
+                            exo.play()
+                        } else {
+                            main.post { show(index + 1) }
+                        }
+                    }
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    Log.e(TAG, "audio ${file.name} failed: ${error.errorCodeName}", error)
+                    main.postDelayed(next, 2_000)
+                }
+            })
+            exo.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
+            exo.prepare()
+            exo.playWhenReady = true
+            if (media.useDuration && media.durationSec > 0 && region.media.size > 1) {
+                main.postDelayed(next, media.durationSec * 1000L)
+            }
+        }
+
+        /** "Webpage" widget: a site shown inside the region (needs network access to that site). */
+        @SuppressLint("SetJavaScriptEnabled")
+        private fun showWebPage(media: XlfMedia) {
+            val raw = media.options["uri"].orEmpty()
+            val url = try { java.net.URLDecoder.decode(raw, "UTF-8") } catch (e: Exception) { raw }
+            if (url.isBlank()) {
+                main.postDelayed(next, 2_000)
+                return
+            }
+            val view = WebView(this@XiboActivity)
+            webView = view
+            view.isFocusable = false
+            view.isFocusableInTouchMode = false
+            view.settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                mediaPlaybackRequiresUserGesture = false
+                useWideViewPort = true
+                loadWithOverviewMode = true
+                mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            }
+            view.webViewClient = object : WebViewClient() {
+                override fun onReceivedError(v: WebView, request: android.webkit.WebResourceRequest, error: android.webkit.WebResourceError) {
+                    if (request.isForMainFrame) Log.w(TAG, "web page $url failed: ${error.description}")
+                }
+            }
+            val pageWidth = media.options["pageWidth"]?.toIntOrNull() ?: 0
+            val pageHeight = media.options["pageHeight"]?.toIntOrNull() ?: 0
+            if (media.options["modeid"] == "2" && pageWidth > 0 && pageHeight > 0) {
+                // Manual position: a page of the given size, scaled and shifted inside the region.
+                val layoutScale = pxWidth.toFloat() / region.width.coerceAtLeast(1)
+                val scaling = (media.options["scaling"]?.toFloatOrNull() ?: 100f) / 100f
+                view.pivotX = 0f
+                view.pivotY = 0f
+                view.scaleX = scaling * layoutScale
+                view.scaleY = scaling * layoutScale
+                view.translationX = (media.options["offsetLeft"]?.toFloatOrNull() ?: 0f) * layoutScale
+                view.translationY = (media.options["offsetTop"]?.toFloatOrNull() ?: 0f) * layoutScale
+                container.addView(view, FrameLayout.LayoutParams(pageWidth, pageHeight))
+            } else {
+                container.addView(view, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            }
+            view.loadUrl(url)
+            if (region.media.size > 1) main.postDelayed(next, secondsFor(media) * 1000L)
         }
     }
 
@@ -621,5 +810,6 @@ class XiboActivity : android.app.Activity() {
         private const val TAG = "XIBO_PLAYER"
         private const val RETRY_SECONDS = 30
         private const val BAR_SECONDS = 30
+        private const val SPLASH_MIN_MS = 3_000L
     }
 }

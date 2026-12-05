@@ -40,7 +40,10 @@ data class DisplaySettings(
     val code: String,        // READY | ADDED | WAITING ...
     val message: String,
     val timezone: String?,
-    val collectIntervalSec: Int?
+    val collectIntervalSec: Int?,
+    val newCmsAddress: String? = null,
+    val newCmsKey: String? = null,
+    val screenShotRequested: Boolean = false
 )
 
 data class XlfMedia(
@@ -91,14 +94,30 @@ object XiboParsers {
 
     fun parseDisplaySettings(xml: String): DisplaySettings {
         val root = parse(xml)
-        val interval = root.kids().firstOrNull { it.name() == "collectInterval" }
-            ?.textContent?.trim()?.toIntOrNull()
+        fun text(name: String): String? =
+            root.kids().firstOrNull { it.name() == name }?.textContent?.trim()?.ifBlank { null }
+        val interval = text("collectInterval")?.toIntOrNull()
         return DisplaySettings(
             code = root.attr("code"),
             message = root.attr("message"),
             timezone = root.attr("timezone").ifBlank { null },
-            collectIntervalSec = interval
+            collectIntervalSec = interval,
+            newCmsAddress = text("newCmsAddress"),
+            newCmsKey = text("newCmsKey"),
+            screenShotRequested = text("screenShotRequested") == "1"
         )
+    }
+
+    /** Names of library files the CMS wants removed (`<purge><item storedAs="..."/></purge>`). */
+    fun parsePurgeList(xml: String): List<String> {
+        val result = ArrayList<String>()
+        for (purge in parse(xml).kids().filter { it.name() == "purge" }) {
+            for (item in purge.kids()) {
+                val name = item.attr("storedAs").ifBlank { item.attr("saveAs") }
+                if (name.isNotBlank()) result.add(name)
+            }
+        }
+        return result
     }
 
     fun parseRequiredFiles(xml: String): List<RequiredFile> =

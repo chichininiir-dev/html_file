@@ -119,10 +119,21 @@ The app's entry point is now `xibo/XiboActivity`: it registers with a Xibo CMS (
 local copy of the scheduled content and plays it, also offline. The earlier player that plays a folder from our
 own Python server is still in the code (`MainActivity`) but is no longer launchable.
 
-* Supported: image and video regions (native), HTML widgets (shown in a WebView), schedule with priorities and
+* Supported: image, video and audio regions (native), HTML widgets and PDF (shown in a WebView), the Webpage
+  widget (WebView, needs access to that site), several pictures in one region, schedule with priorities and
   default layout, MD5-checked resumable downloads, boot start, usable as the TV home screen.
-* Not yet: statistics / proof of play, logs and media inventory sent to the CMS, screenshots, XMR push commands,
-  overlays, commands, other widget types that need native handling.
+* Reported to the CMS each check: status (current layout, free space), file inventory, errors (log), a
+  screenshot when "Request Screen Shot" was used (picked up at the next check), the MAC address when the
+  system allows reading it (Wake on LAN). Files in the CMS purge list are deleted, and "Transfer to another CMS"
+  is followed.
+* Not yet: statistics / proof of play, XMR push commands (Collect Now, Purge All, Send Command, Trigger a web
+  hook act only at the next regular check or not at all), overlays, other widget types needing native handling.
+
+### Start-up logo
+
+Put `logo.png` (transparent PNG, about 1000 x 1000 px) into `app/src/main/assets/` and rebuild. It is shown in
+the centre of the screen (at most half of its width and height) for at least 3 seconds and until the first
+layout plays. See `app/src/main/assets/README-logo.txt`.
 
 ### Setting the CMS address and key
 
