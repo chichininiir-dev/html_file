@@ -58,13 +58,22 @@ class XiboActivity : android.app.Activity() {
     private var regionPlayers: List<RegionPlayer> = emptyList()
     private var started = false
 
+    /** Bumped whenever a file or widget page changed on disk, so a playing layout is rebuilt to show it. */
+    private val contentVersion = java.util.concurrent.atomic.AtomicInteger(0)
+    private var shownVersion = 0
+
     private val advanceRunnable = Runnable { advance() }
     private val hideStatus = Runnable { statusView.visibility = View.GONE }
 
     private val syncRunnable = object : Runnable {
         override fun run() {
-            if (config.isConfigured) sync.run(syncListener)
-            syncHandler.postDelayed(this, config.collectIntervalSec * 1000L)
+            syncHandler.removeCallbacks(this)
+            var delaySec = config.collectIntervalSec
+            if (config.isConfigured) {
+                // While waiting for authorisation, or after an error, look again soon.
+                if (sync.run(syncListener) != XiboSync.Outcome.OK) delaySec = RETRY_SECONDS
+            }
+            syncHandler.postDelayed(this, delaySec * 1000L)
         }
     }
 
@@ -79,6 +88,7 @@ class XiboActivity : android.app.Activity() {
         }
 
         override fun onContentChanged() {
+            contentVersion.incrementAndGet()
             main.post { if (currentLayoutId == null) advance() }
         }
     }
@@ -108,7 +118,7 @@ class XiboActivity : android.app.Activity() {
         setContentView(root)
         hideSystemBars()
 
-        if (config.isConfigured) startSyncLoop() else showConfigDialog()
+        if (!config.isConfigured) showConfigDialog()
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -121,6 +131,8 @@ class XiboActivity : android.app.Activity() {
         super.onStart()
         started = true
         advance()
+        // Check the CMS right away every time the app comes to the front (also after first start).
+        if (config.isConfigured) startSyncLoop()
     }
 
     override fun onStop() {
@@ -270,7 +282,7 @@ class XiboActivity : android.app.Activity() {
             return
         }
         val (layoutId, seconds) = next
-        if (layoutId != currentLayoutId || regionPlayers.isEmpty()) {
+        if (layoutId != currentLayoutId || regionPlayers.isEmpty() || shownVersion != contentVersion.get()) {
             tearDownLayout()
             showLayout(layoutId)
         }
@@ -288,6 +300,7 @@ class XiboActivity : android.app.Activity() {
     }
 
     private fun showLayout(layoutId: Int) {
+        shownVersion = contentVersion.get()
         val layout = try {
             XiboParsers.parseLayout(library.file("$layoutId.xlf").readText(Charsets.UTF_8))
         } catch (e: Exception) {
@@ -498,5 +511,6 @@ class XiboActivity : android.app.Activity() {
 
     companion object {
         private const val TAG = "XIBO_PLAYER"
+        private const val RETRY_SECONDS = 30
     }
 }

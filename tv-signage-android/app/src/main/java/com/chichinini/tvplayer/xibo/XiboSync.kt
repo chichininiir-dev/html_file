@@ -27,22 +27,25 @@ class XiboSync(
         }
     }
 
+    enum class Outcome { OK, NOT_READY, FAILED }
+
     /** Never throws; problems are reported through [Listener.onStatus] and the log. */
-    fun run(listener: Listener) {
-        try {
+    fun run(listener: Listener): Outcome {
+        return try {
             sync(listener)
         } catch (e: Exception) {
             Log.e(TAG, "sync failed", e)
             listener.onStatus("ارتباط با CMS ناموفق بود: ${e.message}")
+            Outcome.FAILED
         }
     }
 
-    private fun sync(listener: Listener) {
+    private fun sync(listener: Listener): Outcome {
         val settings = XiboParsers.parseDisplaySettings(client.registerDisplay())
         if (settings.code != "READY") {
             Log.w(TAG, "display not ready: ${settings.code} ${settings.message}")
             listener.onStatus("در انتظار تأیید در CMS (${settings.code}): ${settings.message}")
-            return
+            return Outcome.NOT_READY
         }
         settings.timezone?.let { config.timezone = it }
         settings.collectIntervalSec?.let { config.collectIntervalSec = it }
@@ -71,19 +74,18 @@ class XiboSync(
         files.filter { it.type == "layout" }.forEach { fetch(it) }
         files.filter { it.type == "dependency" }.forEach { fetch(it) }
         files.filter { it.type == "resource" }.forEach {
-            if (!fetchResource(it)) failures++
+            if (!fetchResource(it, listener)) failures++
         }
-        listener.onContentChanged()
         files.filter { it.type == "media" }.sortedBy { it.size }.forEach { fetch(it) }
 
-        listener.onContentChanged()
         listener.onStatus(
             if (failures == 0) "همگام‌سازی کامل شد" else "$failures فایل دانلود نشد؛ بعداً دوباره تلاش می‌شود"
         )
+        return if (failures == 0) Outcome.OK else Outcome.FAILED
     }
 
     /** HTML widgets (text, image elements...) are rendered by the CMS; keep a local copy of each page. */
-    private fun fetchResource(entry: RequiredFile): Boolean {
+    private fun fetchResource(entry: RequiredFile, listener: Listener): Boolean {
         return try {
             val layoutFile = library.file("${entry.layoutId}.xlf")
             val region = if (layoutFile.isFile) {
@@ -99,6 +101,7 @@ class XiboSync(
             if (!target.isFile || target.readText(Charsets.UTF_8) != html) {
                 target.writeText(html, Charsets.UTF_8)
                 Log.i(TAG, "widget page saved: ${target.name}")
+                listener.onContentChanged()
             }
             true
         } catch (e: Exception) {
