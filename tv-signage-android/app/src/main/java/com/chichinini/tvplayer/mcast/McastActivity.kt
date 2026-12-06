@@ -122,11 +122,14 @@ class McastActivity : android.app.Activity() {
         }
 
         override fun onXmrSettings(address: String?, key: String?) {
-            if (address.isNullOrBlank() || key.isNullOrBlank()) {
-                xmr.stop("not available: the CMS has no XMR WebSocket address (Administration > Settings)")
-            } else {
-                xmr.configure(address, key, config.hardwareKey)
+            if (key.isNullOrBlank()) {
+                xmr.stop("not available: the CMS gave no XMR key")
+                return
             }
+            // When the CMS has no WebSocket address configured, try the XMR port (8080) on the CMS host.
+            val target = if (!address.isNullOrBlank()) address else defaultXmrAddress()
+            if (target == null) xmr.stop("not available: no XMR address")
+            else xmr.configure(target, key, config.hardwareKey)
         }
     }
 
@@ -299,7 +302,28 @@ class McastActivity : android.app.Activity() {
     @Volatile private var forced: Pair<Int, Long>? = null
 
     /** Called on a network thread for every action the CMS pushes. */
+    private fun defaultXmrAddress(): String? = try {
+        val uri = java.net.URI(config.cmsUrl)
+        val host = uri.host
+        if (host.isNullOrBlank()) null else "${if (uri.scheme == "https") "wss" else "ws"}://$host:8080"
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun commandName(action: String, message: org.json.JSONObject): String = when (action) {
+        "collectNow" -> "Collect now"
+        "purgeAll" -> "Purge all"
+        "screenShot" -> "Request screen shot"
+        "changeLayout" -> "Change layout ${message.optInt("layoutId", 0)}"
+        "revertToSchedule" -> "Revert to schedule"
+        "dataUpdate" -> "Data update"
+        "commandAction" -> "Send command ${message.optString("commandCode")}"
+        "triggerWebhook" -> "Trigger web hook ${message.optString("triggerCode")}"
+        else -> action.ifBlank { "unknown" }
+    }
+
     private fun handleXmr(action: String, message: org.json.JSONObject) {
+        status.commandReceived(commandName(action, message))
         when (action) {
             "collectNow", "dataUpdate" -> startSyncLoop()
             "screenShot" -> main.post { captureScreenShot() }

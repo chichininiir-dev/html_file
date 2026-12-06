@@ -26,6 +26,16 @@ class McastStatus(context: Context) {
     /** State of the push channel from the CMS (XMR), as text for the status screen. */
     @Volatile var xmrState: String = "not started"
 
+    /** Last command received from the CMS (Collect Now, Purge All...), shown on the status screen. */
+    @Volatile var lastCommand: String = prefs.getString("last_command", "") ?: ""
+    @Volatile var lastCommandMs: Long = prefs.getLong("last_command_time", 0L)
+
+    fun commandReceived(name: String) {
+        lastCommand = name
+        lastCommandMs = System.currentTimeMillis()
+        prefs.edit().putString("last_command", name).putLong("last_command_time", lastCommandMs).apply()
+    }
+
     /** Errors newer than this have already been sent to the CMS log. */
     @Volatile var logsSentUntilMs: Long = 0L
 

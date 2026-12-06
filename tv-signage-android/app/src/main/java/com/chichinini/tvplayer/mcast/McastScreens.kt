@@ -356,6 +356,7 @@ class McastStatusScreen(
         row("CMS address", config.cmsUrl.ifBlank { "-" })
         row("Display name", config.displayName)
         row("Push channel (XMR)", status.xmrState)
+        row("Last command from CMS", if (status.lastCommand.isBlank()) "none yet" else "${status.lastCommand}   ${ago(status.lastCommandMs)}")
         row("Last contact with CMS", ago(status.lastContactMs))
         row("Last full sync", ago(status.lastFullSyncMs))
         row("Last attempt", if (status.syncing) "syncing now..." else ago(status.lastAttemptMs))
