@@ -116,6 +116,6 @@ class XiboXmr(
     }
 
     companion object {
-        private const val TAG = "XIBO_XMR"
+        private const val TAG = "MCAST_XMR"
     }
 }

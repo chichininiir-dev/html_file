@@ -107,7 +107,7 @@ class XiboLibrary(context: Context) {
     }
 
     companion object {
-        private const val TAG = "XIBO_SYNC"
+        private const val TAG = "MCAST_SYNC"
         private const val MAX_ATTEMPTS = 6
     }
 }

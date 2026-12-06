@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -44,7 +45,7 @@ import java.util.concurrent.Executors
 class XiboActivity : android.app.Activity() {
 
     private val main = Handler(Looper.getMainLooper())
-    private val syncThread = HandlerThread("xibo-sync").apply { start() }
+    private val syncThread = HandlerThread("mcast-sync").apply { start() }
     private val syncHandler = Handler(syncThread.looper)
     private val decodeExecutor = Executors.newSingleThreadExecutor()
 
@@ -54,6 +55,7 @@ class XiboActivity : android.app.Activity() {
     private lateinit var status: XiboStatus
     private lateinit var xmr: XiboXmr
 
+    private lateinit var stage: FrameLayout
     private lateinit var root: FrameLayout
     private lateinit var layoutHost: FrameLayout
     private lateinit var statusView: TextView
@@ -144,6 +146,8 @@ class XiboActivity : android.app.Activity() {
         applyIntentExtras(intent)
         schedule = sync.loadSavedSchedule()
 
+        // `stage` is the real screen; `root` holds everything we draw and is turned to match how the screen is mounted.
+        stage = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         layoutHost = FrameLayout(this)
         root.addView(layoutHost, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -158,7 +162,12 @@ class XiboActivity : android.app.Activity() {
         root.addView(statusView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START))
         overlayHost = FrameLayout(this)
         root.addView(overlayHost, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        setContentView(root)
+        stage.addView(root, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        setContentView(stage)
+        applyOrientation()
+        stage.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, orr, ob ->
+            if (r - l != orr - ol || b - t != ob - ot) orientationChanged()
+        }
         hideSystemBars()
 
         if (!config.isConfigured) showSetup()
@@ -255,6 +264,10 @@ class XiboActivity : android.app.Activity() {
         intent.getStringExtra("cms_url")?.let { config.cmsUrl = it; changed = true }
         intent.getStringExtra("cms_key")?.let { config.cmsKey = it; changed = true }
         intent.getStringExtra("display_name")?.let { config.displayName = it; changed = true }
+        // Giving the name as well is an explicit registration (installer scripts); otherwise use the Register button.
+        if (changed && intent.hasExtra("display_name") && intent.hasExtra("cms_url") && intent.hasExtra("cms_key")) {
+            config.isEnrolled = true
+        }
         return changed
     }
 
@@ -297,30 +310,58 @@ class XiboActivity : android.app.Activity() {
         }
     }
 
-    // ---------------------------------------------------------------- start-up logo
+    // ---------------------------------------------------------------- screen orientation
 
-    private fun loadLogo(): Bitmap? {
-        for (name in listOf("logo.png", "logo.webp", "logo.jpg")) {
-            try {
-                assets.open(name).use { return BitmapFactory.decodeStream(it) }
-            } catch (e: Exception) {
-                // try the next name
-            }
-        }
-        return null
+    private fun isPortrait(): Boolean = config.orientation == 90 || config.orientation == 270
+
+    private fun physicalSize(): Pair<Int, Int> {
+        val metrics = resources.displayMetrics
+        val w = if (stage.width > 0) stage.width else metrics.widthPixels
+        val h = if (stage.height > 0) stage.height else metrics.heightPixels
+        return w to h
     }
 
+    /** Size of the drawing area as the viewer sees it (width and height swap for a vertical mount). */
+    private fun logicalSize(): Pair<Int, Int> {
+        val (w, h) = physicalSize()
+        return if (isPortrait()) h to w else w to h
+    }
+
+    /** The system keeps the TV landscape, so we turn our own content instead. */
+    private fun applyOrientation() {
+        val (w, h) = logicalSize()
+        root.layoutParams = FrameLayout.LayoutParams(w, h, Gravity.CENTER)
+        root.rotation = config.orientation.toFloat()
+    }
+
+    /** Rebuilds what is on screen after the orientation (or the screen size) changed. */
+    private fun orientationChanged() {
+        applyOrientation()
+        contentVersion.incrementAndGet()
+        if (currentLayoutId != null) advance()
+    }
+
+    // ---------------------------------------------------------------- start-up logo
+
     private fun buildSplash() {
-        val logo = loadLogo() ?: return
-        val metrics = resources.displayMetrics
+        val logo = Ui.logo(this) ?: return
         val host = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         val image = ImageView(this).apply {
             setImageBitmap(logo)
             scaleType = ImageView.ScaleType.FIT_CENTER
         }
-        // The logo takes at most half of the screen width and height, in the centre.
-        val params = FrameLayout.LayoutParams(metrics.widthPixels / 2, metrics.heightPixels / 2, Gravity.CENTER)
-        host.addView(image, params)
+        host.addView(image, FrameLayout.LayoutParams(1, 1, Gravity.CENTER))
+        // The logo takes at most half of the width and height of the (possibly turned) screen, in the centre.
+        host.addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
+            val params = image.layoutParams
+            val w = ((r - l) / 2).coerceAtLeast(1)
+            val h = ((b - t) / 2).coerceAtLeast(1)
+            if (params.width != w || params.height != h) {
+                params.width = w
+                params.height = h
+                image.layoutParams = params
+            }
+        }
         root.addView(host, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         splashHost = host
     }
@@ -363,9 +404,15 @@ class XiboActivity : android.app.Activity() {
     private fun sendScreenShot(full: Bitmap) {
         decodeExecutor.execute {
             try {
-                val targetWidth = minOf(full.width, 960)
-                val targetHeight = full.height * targetWidth / full.width
-                val small = Bitmap.createScaledBitmap(full, targetWidth, targetHeight, true)
+                // Undo the turn for a vertically mounted screen so the picture is upright.
+                val degrees = config.orientation
+                val upright = if (degrees == 0) full else Bitmap.createBitmap(
+                    full, 0, 0, full.width, full.height,
+                    Matrix().apply { postRotate(((360 - degrees) % 360).toFloat()) }, true
+                )
+                val targetWidth = minOf(upright.width, 960)
+                val targetHeight = upright.height * targetWidth / upright.width
+                val small = Bitmap.createScaledBitmap(upright, targetWidth, targetHeight, true)
                 val out = ByteArrayOutputStream()
                 small.compress(Bitmap.CompressFormat.PNG, 100, out)
                 val bytes = out.toByteArray()
@@ -422,6 +469,7 @@ class XiboActivity : android.app.Activity() {
         val screen = XiboSetupScreen(
             this, config,
             onConnect = { name, url, key, report -> verifyConnection(name, url, key, report) },
+            onOrientationChanged = { orientationChanged() },
             onClose = { closeOverlay() }
         )
         overlayHost.addView(screen, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -442,6 +490,7 @@ class XiboActivity : android.app.Activity() {
                 } else {
                     "Connected. This display now waits for authorisation in the CMS (Displays > Authorise)."
                 }
+                config.isEnrolled = true
                 main.post {
                     report(message, true)
                     if (status.state == XiboStatus.State.NOT_CONFIGURED) status.state = XiboStatus.State.CONNECTING
@@ -538,7 +587,7 @@ class XiboActivity : android.app.Activity() {
             showSplash()
             setStatus(
                 if (config.isConfigured) "Nothing to play yet; waiting for content from the CMS..."
-                else "Enter the CMS address and key (MENU key)",
+                else "Register this display: press MENU, then SETTINGS",
                 sticky = true
             )
             main.postDelayed(advanceRunnable, 10_000)
@@ -572,9 +621,7 @@ class XiboActivity : android.app.Activity() {
             Log.e(TAG, "layout $layoutId unreadable", e)
             return
         }
-        val metrics = resources.displayMetrics
-        val screenW = if (root.width > 0) root.width else metrics.widthPixels
-        val screenH = if (root.height > 0) root.height else metrics.heightPixels
+        val (screenW, screenH) = logicalSize()
         val scale = minOf(screenW.toFloat() / layout.width, screenH.toFloat() / layout.height)
         val offsetX = ((screenW - layout.width * scale) / 2f).toInt()
         val offsetY = ((screenH - layout.height * scale) / 2f).toInt()
@@ -864,7 +911,7 @@ class XiboActivity : android.app.Activity() {
     }
 
     companion object {
-        private const val TAG = "XIBO_PLAYER"
+        private const val TAG = "MCAST_PLAYER"
         private const val RETRY_SECONDS = 30
         private const val BAR_SECONDS = 30
         private const val SPLASH_MIN_MS = 3_000L

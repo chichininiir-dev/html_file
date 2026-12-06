@@ -19,7 +19,7 @@ class XmdsClient(private val config: XiboConfig) {
         linkedMapOf(
             "serverKey" to config.cmsKey,
             "hardwareKey" to config.hardwareKey,
-            "displayName" to config.displayName,
+            "displayName" to config.displayName.ifBlank { "mcast" },
             "clientType" to "android",
             "clientVersion" to BuildConfig.VERSION_NAME,
             "clientCode" to CLIENT_CODE,

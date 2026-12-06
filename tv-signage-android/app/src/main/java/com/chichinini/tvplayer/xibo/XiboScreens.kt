@@ -1,6 +1,8 @@
 package com.chichinini.tvplayer.xibo
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -17,6 +19,7 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -84,6 +87,42 @@ internal object Ui {
             }
         }
 
+    private var logoBitmap: Bitmap? = null
+    private var logoLoaded = false
+
+    /** The brand logo (assets/logo.png), or null when none was added. */
+    fun logo(context: Context): Bitmap? {
+        if (!logoLoaded) {
+            logoLoaded = true
+            for (name in listOf("logo.png", "logo.webp", "logo.jpg")) {
+                try {
+                    context.assets.open(name).use { logoBitmap = BitmapFactory.decodeStream(it) }
+                } catch (e: Exception) {
+                    // try the next name
+                }
+                if (logoBitmap != null) break
+            }
+        }
+        return logoBitmap
+    }
+
+    /** Logo and the name "mcast", with an optional screen title after it. */
+    fun header(context: Context, subtitle: String? = null): LinearLayout =
+        LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            logo(context)?.let { bitmap ->
+                val image = ImageView(context).apply {
+                    setImageBitmap(bitmap)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    adjustViewBounds = true
+                }
+                addView(image, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(context, 44)).apply { rightMargin = dp(context, 12) })
+            }
+            addView(text(context, "mcast", 26f, bold = true))
+            if (subtitle != null) addView(text(context, "   |   $subtitle", 22f, MUTED))
+        }
+
     fun match(): LinearLayout.LayoutParams =
         LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
 }
@@ -102,8 +141,7 @@ class XiboActionBar(
         gravity = Gravity.CENTER_VERTICAL
         setBackgroundColor(Ui.BAR)
         setPadding(Ui.dp(context, 24), Ui.dp(context, 8), Ui.dp(context, 24), Ui.dp(context, 8))
-        val title = Ui.text(context, "TV Signage Player", 22f, bold = true)
-        addView(title, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addView(Ui.header(context), LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         firstButton = Ui.button(context, "STATUS", onClick = onStatus)
         addView(firstButton)
         addView(Ui.button(context, "SETTINGS", primary = false, onClick = onSettings), LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = Ui.dp(context, 12) })
@@ -111,19 +149,21 @@ class XiboActionBar(
     }
 }
 
-/** Connect-to-CMS form: display name, CMS address and CMS key. */
+/** Registration form: screen orientation, display name, CMS address and CMS key. */
 class XiboSetupScreen(
     context: Context,
     config: XiboConfig,
     private val onConnect: (name: String, url: String, key: String, report: (message: String, ok: Boolean) -> Unit) -> Unit,
+    private val onOrientationChanged: () -> Unit,
     private val onClose: () -> Unit
 ) : ScrollView(context) {
+    private lateinit var orientationButton: Button
     private val nameField = Ui.field(context, "Display name", config.displayName)
     private val urlField = Ui.field(context, "http://cms-address", config.cmsUrl)
     private val keyField = Ui.field(context, "CMS key", config.cmsKey)
     private val result = Ui.text(context, "", 16f, Ui.MUTED)
     private val connect: Button
-    val firstField: View get() = nameField
+    val firstField: View get() = orientationButton
 
     init {
         setBackgroundColor(Ui.BG)
@@ -134,10 +174,23 @@ class XiboSetupScreen(
         }
         addView(column, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-        column.addView(Ui.text(context, "Connect to your CMS", 30f, bold = true))
+        column.addView(Ui.header(context, "Settings"))
         column.addView(
-            Ui.text(context, "Enter the address and key of your Xibo CMS. The display then appears in the CMS (Displays) and must be authorised there once.", 16f, Ui.MUTED),
-            Ui.match().apply { topMargin = Ui.dp(context, 8); bottomMargin = Ui.dp(context, 16) }
+            Ui.text(context, "Choose how the screen is mounted, then enter a name for this display and the address and key of your CMS. The request is sent only when you press Register; the display then appears in the CMS (Displays) and must be authorised there once.", 16f, Ui.MUTED),
+            Ui.match().apply { topMargin = Ui.dp(context, 8); bottomMargin = Ui.dp(context, 8) }
+        )
+
+        column.addView(Ui.text(context, "Screen orientation", 18f), Ui.match().apply { topMargin = Ui.dp(context, 8) })
+        orientationButton = Ui.button(context, orientationLabel(config.orientation), primary = false) {
+            val next = ORIENTATIONS[(ORIENTATIONS.indexOf(config.orientation) + 1) % ORIENTATIONS.size]
+            config.orientation = next
+            orientationButton.text = orientationLabel(next)
+            onOrientationChanged()
+        }
+        column.addView(orientationButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Ui.dp(context, 4) })
+        column.addView(
+            Ui.text(context, "Press OK to change it; the menu and the picture turn at once. TVs lie flat (horizontal); advertising displays stand upright (vertical).", 14f, Ui.MUTED),
+            Ui.match().apply { topMargin = Ui.dp(context, 4) }
         )
 
         fun addField(label: String, field: EditText, hint: String?) {
@@ -145,7 +198,7 @@ class XiboSetupScreen(
             column.addView(field, Ui.match().apply { topMargin = Ui.dp(context, 4) })
             if (hint != null) column.addView(Ui.text(context, hint, 14f, Ui.MUTED), Ui.match().apply { topMargin = Ui.dp(context, 4) })
         }
-        addField("Display name", nameField, "Shown in the CMS. After the first connection change it there.")
+        addField("Display name", nameField, "Required. This is the name shown in the CMS.")
         addField("CMS address", urlField, "Address you open the CMS with in a browser, for example http://192.168.1.10")
 
         val keyHeader = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -173,7 +226,7 @@ class XiboSetupScreen(
         column.addView(result, Ui.match().apply { topMargin = Ui.dp(context, 16) })
 
         val buttons = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
-        connect = Ui.button(context, "Connect") { submit() }
+        connect = Ui.button(context, "Register") { submit() }
         buttons.addView(Ui.button(context, "Close", primary = false) { onClose() })
         buttons.addView(connect, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = Ui.dp(context, 16) })
         column.addView(buttons, Ui.match().apply { topMargin = Ui.dp(context, 16) })
@@ -187,18 +240,29 @@ class XiboSetupScreen(
     private fun submit() {
         var url = urlField.text.toString().trim()
         val key = keyField.text.toString().trim()
-        val name = nameField.text.toString().trim().ifBlank { "TV Signage Player" }
+        val name = nameField.text.toString().trim()
+        if (name.isBlank()) {
+            show("Enter a name for this display.", false)
+            return
+        }
         if (url.isBlank() || key.isBlank()) {
             show("Enter both the CMS address and the CMS key.", false)
             return
         }
         if (!url.startsWith("http://") && !url.startsWith("https://")) url = "http://$url"
         connect.isEnabled = false
-        show("Connecting...", null)
+        show("Sending the registration request...", null)
         onConnect(name, url, key) { message, ok ->
             connect.isEnabled = true
             show(message, ok)
         }
+    }
+
+    private fun orientationLabel(degrees: Int): String = when (degrees) {
+        90 -> "Vertical: top of the picture to the right"
+        180 -> "Horizontal, upside down"
+        270 -> "Vertical: top of the picture to the left"
+        else -> "Horizontal (normal TV)"
     }
 
     private fun show(message: String, ok: Boolean?) {
@@ -212,6 +276,8 @@ class XiboSetupScreen(
         )
     }
 }
+
+private val ORIENTATIONS = listOf(0, 90, 270, 180)
 
 /** Connection and playback status: CMS contact, errors, device IP address and so on. */
 class XiboStatusScreen(
@@ -234,7 +300,7 @@ class XiboStatusScreen(
             setPadding(Ui.dp(context, 64), Ui.dp(context, 24), Ui.dp(context, 64), Ui.dp(context, 24))
         }
         addView(column, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        column.addView(Ui.text(context, "Status", 30f, bold = true))
+        column.addView(Ui.header(context, "Status"))
 
         val buttons = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         firstButton = Ui.button(context, "Close", onClick = onClose)
@@ -306,6 +372,12 @@ class XiboStatusScreen(
         row("Hardware key", config.hardwareKey)
         row("Android", "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.MANUFACTURER} ${Build.MODEL}")
         row("Player version", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+        row("Orientation", when (config.orientation) {
+            90 -> "vertical, top to the right"
+            180 -> "horizontal, upside down"
+            270 -> "vertical, top to the left"
+            else -> "horizontal"
+        })
         row("CMS time zone", config.timezone)
         row("Content", DeviceInfo.directorySize(library.dir) + ", storage " + DeviceInfo.freeSpace(library.dir))
 

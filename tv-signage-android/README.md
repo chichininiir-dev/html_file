@@ -136,6 +136,7 @@ own Python server is still in the code (`MainActivity`) but is no longer launcha
 ### Start-up logo
 
 Put `logo.png` (transparent PNG, about 1000 x 1000 px) into `app/src/main/assets/` and rebuild. It is shown in
+the menus next to the name "mcast" and in
 the centre of the screen (at most half of its width and height) for at least 3 seconds and until the first
 layout plays. See `app/src/main/assets/README-logo.txt`.
 
@@ -159,5 +160,12 @@ or press MENU (or OK) on the remote while the player runs: a bar with STATUS / S
   the CMS, last full sync, next check, the current layout, a download in progress, the last errors, the TV's
   IP address(es), Android and player versions, and free storage. "Check now" syncs immediately.
 
-After the first start the display appears in the CMS (Displays) as "TV Signage Player" and must be authorised once.
-Log tags: `XIBO_SYNC`, `XIBO_PLAYER`.
+The player does not contact the CMS by itself after installation. Open SETTINGS (MENU or OK on the remote), pick
+the screen orientation, enter a display name, the CMS address and key and press **Register**; only then the
+display appears in the CMS (Displays) under that name and must be authorised once. Players that were already
+registered stay registered after an update. The address and key typed in `local.properties` only pre-fill the form.
+
+**Screen orientation** (SETTINGS, first button): horizontal (TV), vertical with the top of the picture to the
+right, vertical with the top to the left, or horizontal upside down. Android on a TV stays landscape, so the
+app turns its own content (picture, menus, logo, screenshots); the choice applies at once and is remembered.
+Log tags: `MCAST_SYNC`, `MCAST_PLAYER`, `MCAST_XMR`.

@@ -16,6 +16,25 @@ class XiboConfig(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences("xibo_config", Context.MODE_PRIVATE)
 
+    init {
+        // Players installed before registration became manual already have an identity: keep them registered.
+        if (!prefs.contains("migrated")) {
+            val editor = prefs.edit().putBoolean("migrated", true)
+            if (prefs.contains("hardware_key")) editor.putBoolean("enrolled", true)
+            editor.apply()
+        }
+    }
+
+    /** True once the user has registered this display with the Register button in the settings screen. */
+    var isEnrolled: Boolean
+        get() = prefs.getBoolean("enrolled", false)
+        set(value) = prefs.edit().putBoolean("enrolled", value).apply()
+
+    /** How the screen is mounted: 0 = normal, 90 = rotated clockwise, 180 = upside down, 270 = counter-clockwise. */
+    var orientation: Int
+        get() = prefs.getInt("orientation", 0).let { if (it == 90 || it == 180 || it == 270) it else 0 }
+        set(value) = prefs.edit().putInt("orientation", value).apply()
+
     var cmsUrl: String
         get() = (prefs.getString("cms_url", null) ?: BuildConfig.DEFAULT_CMS_URL).trim().trimEnd('/')
         set(value) = prefs.edit().putString("cms_url", value.trim().trimEnd('/')).apply()
@@ -25,7 +44,7 @@ class XiboConfig(context: Context) {
         set(value) = prefs.edit().putString("cms_key", value.trim()).apply()
 
     var displayName: String
-        get() = prefs.getString("display_name", null) ?: "TV Signage Player"
+        get() = prefs.getString("display_name", null) ?: ""
         set(value) = prefs.edit().putString("display_name", value.trim()).apply()
 
     /** Time zone reported by the CMS; schedule times are expressed in it. */
@@ -38,7 +57,8 @@ class XiboConfig(context: Context) {
         get() = prefs.getInt("collect_interval", 300).coerceIn(30, 3600)
         set(value) = prefs.edit().putInt("collect_interval", value).apply()
 
-    val isConfigured: Boolean get() = cmsUrl.isNotBlank() && cmsKey.isNotBlank()
+    /** The player talks to the CMS only after the user registered it (Register button in settings). */
+    val isConfigured: Boolean get() = isEnrolled && cmsUrl.isNotBlank() && cmsKey.isNotBlank()
 
     /**
      * Stable id that identifies this TV as one Display in the CMS. It is created once and kept;

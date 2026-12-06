@@ -159,7 +159,7 @@ class XiboSync(
                 .put("currentLayoutId", status.currentLayoutId)
                 .put("availableSpace", DeviceInfo.availableSpaceBytes(library.dir))
                 .put("totalSpace", DeviceInfo.totalSpaceBytes(library.dir))
-                .put("deviceName", config.displayName)
+                .put("deviceName", config.displayName.ifBlank { "mcast" })
                 .put("timeZone", config.timezone)
                 .put("lastCommandSuccess", true)
             client.notifyStatus(json.toString())
@@ -255,7 +255,7 @@ class XiboSync(
     }
 
     companion object {
-        private const val TAG = "XIBO_SYNC"
+        private const val TAG = "MCAST_SYNC"
         private const val SCHEDULE_FILE = "schedule.xml"
 
         fun resourceFileName(layoutId: String, regionId: String, mediaId: String) =

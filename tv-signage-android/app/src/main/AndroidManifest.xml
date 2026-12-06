@@ -15,7 +15,7 @@
 
     <application
         android:allowBackup="false"
-        android:label="TV Signage Player"
+        android:label="mcast"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:usesCleartextTraffic="true">
 
