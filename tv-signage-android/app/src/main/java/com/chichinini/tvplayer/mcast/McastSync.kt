@@ -159,7 +159,7 @@ class McastSync(
                 .put("currentLayoutId", status.currentLayoutId)
                 .put("availableSpace", DeviceInfo.availableSpaceBytes(library.dir))
                 .put("totalSpace", DeviceInfo.totalSpaceBytes(library.dir))
-                .put("deviceName", config.displayName.ifBlank { "mcast" })
+                .put("deviceName", config.displayName.ifBlank { "MCAST" })
                 .put("timeZone", config.timezone)
                 .put("lastCommandSuccess", status.lastCommandOk)
             client.notifyStatus(json.toString())

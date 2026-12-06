@@ -175,3 +175,17 @@ registered stay registered after an update. The address and key typed in `local.
 right, vertical with the top to the left, or horizontal upside down. Android on a TV stays landscape, so the
 app turns its own content (picture, menus, logo, screenshots); the choice applies at once and is remembered.
 Log tags: `MCAST_SYNC`, `MCAST_PLAYER`, `MCAST_XMR`.
+
+
+## Icons, menu logo, password, advanced settings (0.10.0)
+
+- **Menu logo:** `app/src/main/assets/logomeno.png` (transparent PNG; falls back to `logo.png` when missing). Start-up logo stays `logo.png`.
+- **App icon (app list) and TV banner:** generated from `logomeno.png`. Files:
+  `app/src/main/res/mipmap-*/ic_launcher.png` and `app/src/main/res/drawable-xhdpi/banner.png` (640x360).
+  To change them: replace `logomeno.png` (or any PNG) and run `python tools/make_icons.py [file.png]` (needs `pip install pillow`),
+  or simply overwrite those PNG files by hand.
+- **Settings password:** `password=12345` in `local.properties`. The first run (not registered yet) opens Settings without a password;
+  afterwards MENU > SETTINGS and STATUS > SETTINGS ask for it. An empty/missing password disables the prompt.
+- **Advanced settings** (bottom of Settings): MAC address read from the TV (used for Wake on LAN), launcher (HOME) role on/off,
+  "Choose home app" and "Open TV settings" buttons.
+- The reboot command needs root (`su`); on non-rooted TVs it reports an error in STATUS.

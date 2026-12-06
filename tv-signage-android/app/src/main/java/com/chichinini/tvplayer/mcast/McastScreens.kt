@@ -106,23 +106,34 @@ internal object Ui {
         return logoBitmap
     }
 
-    /** Logo and the name "mcast", with an optional screen title after it. */
+    private var menuLogoBitmap: Bitmap? = null
+    private var menuLogoLoaded = false
+
+    /** Menu header logo: assets/logomeno.png (falls back to logo.png when missing). */
+    fun menuLogo(context: Context): Bitmap? {
+        if (!menuLogoLoaded) {
+            menuLogoLoaded = true
+            menuLogoBitmap = try {
+                context.assets.open("logomeno.png").use { BitmapFactory.decodeStream(it) }
+            } catch (e: Exception) { null }
+        }
+        return menuLogoBitmap
+    }
+
+    /** Logo and the name "MCAST", with an optional screen title after it. */
     fun header(context: Context, subtitle: String? = null): LinearLayout =
         LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            logo(context)?.let { bitmap ->
+            (menuLogo(context) ?: logo(context))?.let { bitmap ->
                 val image = ImageView(context).apply {
                     setImageBitmap(bitmap)
                     scaleType = ImageView.ScaleType.FIT_CENTER
                     adjustViewBounds = true
-                    // White plate so the dark blue logo is readable on the dark menu.
-                    setBackgroundColor(Color.WHITE)
-                    setPadding(dp(context, 2), dp(context, 2), dp(context, 2), dp(context, 2))
                 }
                 addView(image, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(context, 56)).apply { rightMargin = dp(context, 12) })
             }
-            addView(text(context, "mcast", 26f, bold = true))
+            addView(text(context, "MCAST", 26f, bold = true))
             if (subtitle != null) addView(text(context, "   |   $subtitle", 22f, MUTED))
         }
 
@@ -164,7 +175,6 @@ class McastSetupScreen(
     private val nameField = Ui.field(context, "Display name", config.displayName)
     private val urlField = Ui.field(context, "http://cms-address", config.cmsUrl)
     private val keyField = Ui.field(context, "CMS key", config.cmsKey)
-    private val macField = Ui.field(context, "AA:BB:CC:DD:EE:FF", config.macOverride)
     private val result = Ui.text(context, "", 16f, Ui.MUTED)
     private val connect: Button
     val firstField: View get() = orientationButton
@@ -227,7 +237,61 @@ class McastSetupScreen(
             Ui.match().apply { topMargin = Ui.dp(context, 4) }
         )
 
-        addField("MAC address (optional)", macField, "For Wake on LAN from the CMS. Leave empty to detect it; fill it in if the status screen shows 00:00:00:00:00:00.")
+        // ---- Advanced settings
+        column.addView(Ui.text(context, "Advanced settings", 22f, bold = true), Ui.match().apply { topMargin = Ui.dp(context, 24) })
+
+        column.addView(Ui.text(context, "MAC address (read from this TV)", 18f), Ui.match().apply { topMargin = Ui.dp(context, 8) })
+        val mac = DeviceInfo.macAddress()
+        column.addView(Ui.text(context, mac, 18f, Ui.BLUE), Ui.match().apply { topMargin = Ui.dp(context, 4) })
+        column.addView(
+            Ui.text(context, "Wake on LAN: this address is sent to the CMS automatically. In the CMS open Displays > Edit > Wake on LAN, tick Enable and enter the broadcast address and the CIDR of this network; the CMS then sends the magic packet from its Send Command. The TV must keep its network card powered in standby (TV settings: Wake on LAN / Network standby).", 14f, Ui.MUTED),
+            Ui.match().apply { topMargin = Ui.dp(context, 4) }
+        )
+        if (mac == "00:00:00:00:00:00") {
+            column.addView(Ui.text(context, "The MAC address could not be read on this device.", 14f, Ui.RED), Ui.match().apply { topMargin = Ui.dp(context, 4) })
+        }
+
+        column.addView(Ui.text(context, "Home app (launcher)", 18f), Ui.match().apply { topMargin = Ui.dp(context, 12) })
+        val homeEnabled = {
+            context.packageManager.getComponentEnabledSetting(android.content.ComponentName(context.packageName, "com.chichinini.tvplayer.HomeAlias")) !=
+                android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+        }
+        lateinit var homeButton: Button
+        fun homeLabel() = if (homeEnabled()) "Launcher role: ON (press to disable)" else "Launcher role: OFF (press to enable)"
+        homeButton = Ui.button(context, homeLabel(), primary = false) {
+            val enable = !homeEnabled()
+            context.packageManager.setComponentEnabledSetting(
+                android.content.ComponentName(context.packageName, "com.chichinini.tvplayer.HomeAlias"),
+                if (enable) android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED else android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                android.content.pm.PackageManager.DONT_KILL_APP
+            )
+            homeButton.text = homeLabel()
+        }
+        column.addView(homeButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Ui.dp(context, 4) })
+        column.addView(
+            Ui.text(context, "When ON, Android may offer this app as the home screen. Use the next button to choose it; turn the role OFF to give the TV its normal home screen back.", 14f, Ui.MUTED),
+            Ui.match().apply { topMargin = Ui.dp(context, 4) }
+        )
+        column.addView(
+            Ui.button(context, "Choose home app...", primary = false) {
+                openFirst(context, listOf(
+                    android.content.Intent(android.provider.Settings.ACTION_HOME_SETTINGS),
+                    android.content.Intent(android.provider.Settings.ACTION_SETTINGS)
+                ))
+            },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Ui.dp(context, 4) }
+        )
+
+        column.addView(Ui.text(context, "TV settings", 18f), Ui.match().apply { topMargin = Ui.dp(context, 12) })
+        column.addView(
+            Ui.button(context, "Open TV settings", primary = false) {
+                openFirst(context, listOf(
+                    android.content.Intent().setClassName("com.android.tv.settings", "com.android.tv.settings.MainSettings"),
+                    android.content.Intent(android.provider.Settings.ACTION_SETTINGS)
+                ))
+            },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Ui.dp(context, 4) }
+        )
 
         column.addView(result, Ui.match().apply { topMargin = Ui.dp(context, 16) })
 
@@ -255,12 +319,6 @@ class McastSetupScreen(
             show("Enter both the CMS address and the CMS key.", false)
             return
         }
-        val mac = macField.text.toString().trim().replace('-', ':').lowercase()
-        if (mac.isNotEmpty() && !Regex("([0-9a-f]{2}:){5}[0-9a-f]{2}").matches(mac)) {
-            show("The MAC address must look like AA:BB:CC:DD:EE:FF.", false)
-            return
-        }
-        config.macOverride = mac
         if (!url.startsWith("http://") && !url.startsWith("https://")) url = "http://$url"
         connect.isEnabled = false
         show("Sending the registration request...", null)
@@ -268,6 +326,18 @@ class McastSetupScreen(
             connect.isEnabled = true
             show(message, ok)
         }
+    }
+
+    private fun openFirst(context: Context, intents: List<android.content.Intent>) {
+        for (intent in intents) {
+            try {
+                context.startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                return
+            } catch (e: Exception) {
+                // try the next one
+            }
+        }
+        show("This device has no settings screen to open.", false)
     }
 
     private fun orientationLabel(degrees: Int): String = when (degrees) {
@@ -403,5 +473,40 @@ class McastStatusScreen(
         } else {
             errors.forEach { row(timeFormat.format(it.timeMs), it.message, Ui.RED) }
         }
+    }
+}
+
+
+/** Password prompt shown before Settings (an overlay, not a Dialog, so it rotates with the content). */
+class McastPasswordScreen(
+    context: Context,
+    private val expected: String,
+    onOk: () -> Unit,
+    onClose: () -> Unit
+) : LinearLayout(context) {
+    val field: EditText
+    private val message: TextView
+
+    init {
+        orientation = VERTICAL
+        setBackgroundColor(Ui.BG)
+        setPadding(Ui.dp(context, 48), Ui.dp(context, 32), Ui.dp(context, 48), Ui.dp(context, 32))
+        addView(Ui.header(context, "Password"), Ui.match())
+        message = Ui.text(context, "Enter the password to open Settings", 22f, Ui.MUTED)
+        addView(message, Ui.match())
+        field = Ui.field(context, "Password", "").apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+        }
+        addView(field, Ui.match())
+        val check = {
+            if (field.text.toString() == expected) onOk() else {
+                message.text = "Wrong password"
+                field.setText("")
+            }
+        }
+        field.setOnEditorActionListener { _, _, _ -> check(); true }
+        addView(Ui.button(context, "OK") { check() }, Ui.match())
+        addView(Ui.button(context, "CANCEL") { onClose() }, Ui.match())
     }
 }

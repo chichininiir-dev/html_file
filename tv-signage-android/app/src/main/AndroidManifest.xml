@@ -15,7 +15,10 @@
 
     <application
         android:allowBackup="false"
-        android:label="mcast"
+        android:label="MCAST"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:banner="@drawable/banner"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:usesCleartextTraffic="true">
 
@@ -31,12 +34,20 @@
                 <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
+        </activity>
+
+        <!-- Home-screen (launcher) role. Can be switched off in Settings > Advanced. -->
+        <activity-alias
+            android:name=".HomeAlias"
+            android:targetActivity=".mcast.McastActivity"
+            android:enabled="true"
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.HOME" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
-        </activity>
+        </activity-alias>
 
         <!-- Original player that plays a folder from our own server; kept aside, not launchable. -->
         <activity

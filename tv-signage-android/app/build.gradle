@@ -6,6 +6,7 @@ plugins {
 // Optional defaults for the CMS address/key, kept out of git: add to local.properties
 //   cms.url=http://your-cms
 //   cms.key=your-cms-key
+//   password=settings-password   (asked before Settings opens, once the display is registered)
 def localProps = new Properties()
 def localPropsFile = rootProject.file('local.properties')
 if (localPropsFile.exists()) {
@@ -20,11 +21,12 @@ android {
         applicationId 'com.chichinini.tvplayer'
         minSdk 24
         targetSdk 35
-        versionCode 12
-        versionName '0.9.1'
+        versionCode 13
+        versionName '0.10.0'
 
         buildConfigField 'String', 'DEFAULT_CMS_URL', "\"${localProps.getProperty('cms.url', '')}\""
         buildConfigField 'String', 'DEFAULT_CMS_KEY', "\"${localProps.getProperty('cms.key', '')}\""
+        buildConfigField 'String', 'SETTINGS_PASSWORD', "\"${localProps.getProperty('password', '')}\""
     }
 
     buildFeatures {

@@ -1,5 +1,6 @@
 package com.chichinini.tvplayer.mcast
 
+import com.chichinini.tvplayer.BuildConfig
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Bitmap
@@ -67,7 +68,7 @@ class McastActivity : android.app.Activity() {
         splashHost?.animate()?.alpha(0f)?.setDuration(600)?.withEndAction { splashHost?.visibility = View.GONE }?.start()
     }
 
-    private enum class Overlay { NONE, BAR, STATUS, SETUP }
+    private enum class Overlay { NONE, BAR, STATUS, SETUP, PASSWORD }
     private var overlay = Overlay.NONE
     private var statusScreen: McastStatusScreen? = null
 
@@ -376,7 +377,9 @@ class McastActivity : android.app.Activity() {
     /** Only works on rooted devices; an ordinary app is not allowed to restart a TV. */
     private fun tryReboot() {
         val done = try {
-            Runtime.getRuntime().exec(arrayOf("su", "-c", "reboot")).waitFor() == 0
+            val proc = Runtime.getRuntime().exec(arrayOf("su", "-c", "reboot"))
+            if (proc.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) proc.exitValue() == 0
+            else { proc.destroy(); false }
         } catch (e: Exception) {
             false
         }
@@ -545,7 +548,7 @@ class McastActivity : android.app.Activity() {
             this,
             onHide = { closeOverlay() },
             onStatus = { showStatusScreen() },
-            onSettings = { showSetup() }
+            onSettings = { requestSettings() }
         )
         overlayHost.addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
         overlay = Overlay.BAR
@@ -558,7 +561,7 @@ class McastActivity : android.app.Activity() {
         val screen = McastStatusScreen(
             this, config, status, library,
             onCheckNow = { startSyncLoop() },
-            onSettings = { showSetup() },
+            onSettings = { requestSettings() },
             onClose = { closeOverlay() }
         )
         overlayHost.addView(screen, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -566,6 +569,20 @@ class McastActivity : android.app.Activity() {
         overlay = Overlay.STATUS
         screen.firstButton.requestFocus()
         main.postDelayed(refreshStatusScreen, 1_000)
+    }
+
+    /** Settings from the bar/status: asks for the password once the display is registered. */
+    private fun requestSettings() {
+        val password = BuildConfig.SETTINGS_PASSWORD
+        if (!config.isConfigured || password.isBlank()) {
+            showSetup()
+            return
+        }
+        closeOverlay()
+        val screen = McastPasswordScreen(this, password, onOk = { showSetup() }, onClose = { closeOverlay() })
+        overlayHost.addView(screen, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        overlay = Overlay.PASSWORD
+        screen.field.requestFocus()
     }
 
     private fun showSetup() {
