@@ -23,24 +23,25 @@ tasks.register('generateIcons') {
     doLast {
         def srcFile = new File(assets, 'icon.png').exists() ? new File(assets, 'icon.png') : new File(assets, 'logomeno.png')
         def logo = javax.imageio.ImageIO.read(srcFile)
-        def plate = { int w, int h, double fill, File out ->
-            def img = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_RGB)
+        def plate = { w, h, fill, out ->
+            def img = new java.awt.image.BufferedImage((int) w, (int) h, java.awt.image.BufferedImage.TYPE_INT_RGB)
             def g = img.createGraphics()
             g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BICUBIC)
             g.setRenderingHint(java.awt.RenderingHints.KEY_RENDERING, java.awt.RenderingHints.VALUE_RENDER_QUALITY)
             g.setColor(java.awt.Color.WHITE)
-            g.fillRect(0, 0, w, h)
-            double scale = Math.min(w * fill / logo.width, h * fill / logo.height)
-            int dw = Math.max(1, (int) (logo.width * scale)), dh = Math.max(1, (int) (logo.height * scale))
+            g.fillRect(0, 0, (int) w, (int) h)
+            def scale = Math.min(w * fill / logo.width, h * fill / logo.height)
+            int dw = Math.max(1, (int) (logo.width * scale))
+            int dh = Math.max(1, (int) (logo.height * scale))
             g.drawImage(logo, (int) ((w - dw) / 2), (int) ((h - dh) / 2), dw, dh, null)
             g.dispose()
             out.parentFile.mkdirs()
             javax.imageio.ImageIO.write(img, 'png', out)
         }
         [mdpi: 48, hdpi: 72, xhdpi: 96, xxhdpi: 144, xxxhdpi: 192].each { name, size ->
-            plate(size, size, 0.86d, new File(iconRes, "mipmap-${name}/ic_launcher.png"))
+            plate(size, size, 0.86, new File(iconRes, "mipmap-${name}/ic_launcher.png"))
         }
-        plate(640, 360, 0.80d, new File(iconRes, 'drawable-xhdpi/banner.png'))
+        plate(640, 360, 0.80, new File(iconRes, 'drawable-xhdpi/banner.png'))
     }
 }
 tasks.matching { it.name == 'preBuild' }.configureEach { dependsOn 'generateIcons' }
