@@ -391,7 +391,8 @@ class McastActivity : android.app.Activity() {
 
     private fun buildSplash() {
         val logo = Ui.logo(this) ?: return
-        val host = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        // White background: the logo has dark blue and grey parts that would vanish on black.
+        val host = FrameLayout(this).apply { setBackgroundColor(Color.WHITE) }
         val image = ImageView(this).apply {
             setImageBitmap(logo)
             scaleType = ImageView.ScaleType.FIT_CENTER

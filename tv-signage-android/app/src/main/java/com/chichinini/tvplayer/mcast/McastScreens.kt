@@ -116,8 +116,11 @@ internal object Ui {
                     setImageBitmap(bitmap)
                     scaleType = ImageView.ScaleType.FIT_CENTER
                     adjustViewBounds = true
+                    // White plate so the dark blue logo is readable on the dark menu.
+                    setBackgroundColor(Color.WHITE)
+                    setPadding(dp(context, 2), dp(context, 2), dp(context, 2), dp(context, 2))
                 }
-                addView(image, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(context, 44)).apply { rightMargin = dp(context, 12) })
+                addView(image, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(context, 56)).apply { rightMargin = dp(context, 12) })
             }
             addView(text(context, "mcast", 26f, bold = true))
             if (subtitle != null) addView(text(context, "   |   $subtitle", 22f, MUTED))

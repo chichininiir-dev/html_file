@@ -20,8 +20,8 @@ android {
         applicationId 'com.chichinini.tvplayer'
         minSdk 24
         targetSdk 35
-        versionCode 9
-        versionName '0.8.1'
+        versionCode 10
+        versionName '0.8.2'
 
         buildConfigField 'String', 'DEFAULT_CMS_URL', "\"${localProps.getProperty('cms.url', '')}\""
         buildConfigField 'String', 'DEFAULT_CMS_KEY', "\"${localProps.getProperty('cms.key', '')}\""
