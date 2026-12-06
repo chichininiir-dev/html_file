@@ -26,6 +26,9 @@ class McastStatus(context: Context) {
     /** State of the push channel from the CMS (XMR), as text for the status screen. */
     @Volatile var xmrState: String = "not started"
 
+    /** Whether the last command from the CMS could be carried out (reported to the CMS). */
+    @Volatile var lastCommandOk: Boolean = true
+
     /** Last command received from the CMS (Collect Now, Purge All...), shown on the status screen. */
     @Volatile var lastCommand: String = prefs.getString("last_command", "") ?: ""
     @Volatile var lastCommandMs: Long = prefs.getLong("last_command_time", 0L)
@@ -94,8 +97,21 @@ object DeviceInfo {
      * Newer Android versions hide it from apps; then a placeholder is reported.
      */
     fun macAddress(): String {
-        val names = listOf("eth0", "wlan0")
-        for (name in names) {
+        // Interfaces that are up and have an IPv4 address; wired ones first (Wake on LAN works best on Ethernet).
+        val candidates = ArrayList<String>()
+        try {
+            val all = NetworkInterface.getNetworkInterfaces()
+            while (all != null && all.hasMoreElements()) {
+                val nic = all.nextElement()
+                if (nic.isLoopback || !nic.isUp) continue
+                if (nic.inetAddresses.toList().any { it is Inet4Address }) candidates.add(nic.name)
+            }
+        } catch (e: Exception) {
+            // fall back to the usual names below
+        }
+        for (name in listOf("eth0", "wlan0")) if (name !in candidates) candidates.add(name)
+        candidates.sortBy { if (it.startsWith("eth")) 0 else if (it.startsWith("wlan")) 1 else 2 }
+        for (name in candidates) {
             val mac = try {
                 NetworkInterface.getByName(name)?.hardwareAddress?.joinToString(":") { "%02x".format(it) }
             } catch (e: Exception) {

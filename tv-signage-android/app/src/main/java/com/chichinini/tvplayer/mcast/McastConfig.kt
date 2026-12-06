@@ -30,6 +30,14 @@ class McastConfig(context: Context) {
         get() = prefs.getBoolean("enrolled", false)
         set(value) = prefs.edit().putBoolean("enrolled", value).apply()
 
+    /** MAC address typed by the user for Wake on LAN; empty = detect it. */
+    var macOverride: String
+        get() = prefs.getString("mac_override", null) ?: ""
+        set(value) = prefs.edit().putString("mac_override", value).apply()
+
+    /** The MAC address reported to the CMS. */
+    fun macAddress(): String = macOverride.ifBlank { DeviceInfo.macAddress() }
+
     /** How the screen is mounted: 0 = normal, 90 = rotated clockwise, 180 = upside down, 270 = counter-clockwise. */
     var orientation: Int
         get() = prefs.getInt("orientation", 0).let { if (it == 90 || it == 180 || it == 270) it else 0 }

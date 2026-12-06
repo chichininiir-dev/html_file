@@ -24,7 +24,7 @@ class XmdsClient(private val config: McastConfig) {
             "clientVersion" to BuildConfig.VERSION_NAME,
             "clientCode" to CLIENT_CODE,
             "operatingSystem" to "Android ${Build.VERSION.RELEASE}",
-            "macAddress" to DeviceInfo.macAddress(),
+            "macAddress" to config.macAddress(),
             // The CMS only offers the WebSocket push channel to Android players of version code 408+.
             "xmrChannel" to config.hardwareKey,
             "xmrPubKey" to "",

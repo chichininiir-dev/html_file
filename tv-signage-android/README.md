@@ -131,7 +131,13 @@ own Python server is still in the code (`MainActivity`) but is no longer launcha
   CMS setting Administration > Settings > "XMR WebSocket Address" (e.g. `ws://cms-host/xmr`, reachable from the
   TV); STATUS shows the state of the channel. Send Command and Trigger a web hook are received but not
   supported (they show up in the error list).
-* Not yet: statistics / proof of play, overlays, commands, other widget types needing native handling.
+* Send Command: the command's *code* in the CMS selects a built-in action: `restart-app`, `collect-now`,
+  `purge-all`, `screenshot`, `reboot` (rooted devices only), `orientation-0`, `orientation-90`,
+  `orientation-180`, `orientation-270`. Create the command in Administration > Commands with such a code and add
+  it to the display profile.
+* Wake on LAN: the player reports its real MAC address (or the one typed in Settings); the CMS sends the packet.
+* Not yet: statistics / proof of play, overlays, interactive actions (web hooks), other widget types needing
+  native handling.
 
 ### Start-up logo
 

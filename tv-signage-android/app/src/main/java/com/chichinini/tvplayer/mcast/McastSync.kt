@@ -161,7 +161,7 @@ class McastSync(
                 .put("totalSpace", DeviceInfo.totalSpaceBytes(library.dir))
                 .put("deviceName", config.displayName.ifBlank { "mcast" })
                 .put("timeZone", config.timezone)
-                .put("lastCommandSuccess", true)
+                .put("lastCommandSuccess", status.lastCommandOk)
             client.notifyStatus(json.toString())
 
             val now = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())

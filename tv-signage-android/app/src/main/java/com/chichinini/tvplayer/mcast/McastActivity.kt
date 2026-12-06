@@ -322,20 +322,69 @@ class McastActivity : android.app.Activity() {
         else -> action.ifBlank { "unknown" }
     }
 
+    private fun purgeAllAndResync() {
+        main.post {
+            tearDownLayout()
+            showSplash()
+            syncHandler.post {
+                sync.purgeAll()
+                contentVersion.incrementAndGet()
+                startSyncLoop()
+            }
+        }
+    }
+
+    /**
+     * "Send Command" in the CMS: the command's code picks one of the player's own actions.
+     * Create the command in the CMS (Administration > Commands) with one of these codes and add it to the
+     * display profile: restart-app, collect-now, purge-all, screenshot, reboot, orientation-0/90/180/270.
+     */
+    private fun runCommand(rawCode: String) {
+        val code = rawCode.trim().lowercase().replace('_', '-').replace(' ', '-')
+        status.lastCommandOk = true
+        when (code) {
+            "restart", "restart-app", "restartapp" -> main.post { restartApp() }
+            "collect", "collect-now" -> startSyncLoop()
+            "purge", "purge-all", "clear-cache" -> purgeAllAndResync()
+            "screenshot", "screen-shot" -> main.post { captureScreenShot() }
+            "orientation-0", "orientation-90", "orientation-180", "orientation-270" -> main.post {
+                config.orientation = code.substringAfter("orientation-").toInt()
+                orientationChanged()
+            }
+            "reboot" -> Thread { tryReboot() }.start()
+            else -> {
+                status.lastCommandOk = false
+                status.addError("Unknown command code '$rawCode'. Known: restart-app, collect-now, purge-all, screenshot, reboot, orientation-0/90/180/270")
+            }
+        }
+    }
+
+    /** Starts the screen again from scratch (the player stays the foreground app, so Android allows it). */
+    private fun restartApp() {
+        startActivity(Intent(this, McastActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        finish()
+    }
+
+    /** Only works on rooted devices; an ordinary app is not allowed to restart a TV. */
+    private fun tryReboot() {
+        val done = try {
+            Runtime.getRuntime().exec(arrayOf("su", "-c", "reboot")).waitFor() == 0
+        } catch (e: Exception) {
+            false
+        }
+        if (!done) {
+            status.lastCommandOk = false
+            status.addError("Reboot is not allowed on this device (it needs root)")
+        }
+    }
+
     private fun handleXmr(action: String, message: org.json.JSONObject) {
         status.commandReceived(commandName(action, message))
         when (action) {
             "collectNow", "dataUpdate" -> startSyncLoop()
             "screenShot" -> main.post { captureScreenShot() }
-            "purgeAll" -> main.post {
-                tearDownLayout()
-                showSplash()
-                syncHandler.post {
-                    sync.purgeAll()
-                    contentVersion.incrementAndGet()
-                    startSyncLoop()
-                }
-            }
+            "purgeAll" -> purgeAllAndResync()
+            "commandAction" -> runCommand(message.optString("commandCode"))
             "changeLayout" -> main.post {
                 val layoutId = message.optInt("layoutId", 0)
                 if (layoutId > 0) {

@@ -155,7 +155,7 @@ class McastActionBar(
 /** Registration form: screen orientation, display name, CMS address and CMS key. */
 class McastSetupScreen(
     context: Context,
-    config: McastConfig,
+    private val config: McastConfig,
     private val onConnect: (name: String, url: String, key: String, report: (message: String, ok: Boolean) -> Unit) -> Unit,
     private val onOrientationChanged: () -> Unit,
     private val onClose: () -> Unit
@@ -164,6 +164,7 @@ class McastSetupScreen(
     private val nameField = Ui.field(context, "Display name", config.displayName)
     private val urlField = Ui.field(context, "http://cms-address", config.cmsUrl)
     private val keyField = Ui.field(context, "CMS key", config.cmsKey)
+    private val macField = Ui.field(context, "AA:BB:CC:DD:EE:FF", config.macOverride)
     private val result = Ui.text(context, "", 16f, Ui.MUTED)
     private val connect: Button
     val firstField: View get() = orientationButton
@@ -226,6 +227,8 @@ class McastSetupScreen(
             Ui.match().apply { topMargin = Ui.dp(context, 4) }
         )
 
+        addField("MAC address (optional)", macField, "For Wake on LAN from the CMS. Leave empty to detect it; fill it in if the status screen shows 00:00:00:00:00:00.")
+
         column.addView(result, Ui.match().apply { topMargin = Ui.dp(context, 16) })
 
         val buttons = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
@@ -252,6 +255,12 @@ class McastSetupScreen(
             show("Enter both the CMS address and the CMS key.", false)
             return
         }
+        val mac = macField.text.toString().trim().replace('-', ':').lowercase()
+        if (mac.isNotEmpty() && !Regex("([0-9a-f]{2}:){5}[0-9a-f]{2}").matches(mac)) {
+            show("The MAC address must look like AA:BB:CC:DD:EE:FF.", false)
+            return
+        }
+        config.macOverride = mac
         if (!url.startsWith("http://") && !url.startsWith("https://")) url = "http://$url"
         connect.isEnabled = false
         show("Sending the registration request...", null)
@@ -374,6 +383,8 @@ class McastStatusScreen(
         val addresses = DeviceInfo.ipAddresses()
         row("IP address", if (addresses.isEmpty()) "no network address" else addresses.joinToString("\n"))
         row("Hardware key", config.hardwareKey)
+        val mac = config.macAddress()
+        row("MAC address (Wake on LAN)", if (mac == "00:00:00:00:00:00") "hidden by Android; type it in Settings" else mac)
         row("Android", "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.MANUFACTURER} ${Build.MODEL}")
         row("Player version", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
         row("Orientation", when (config.orientation) {
