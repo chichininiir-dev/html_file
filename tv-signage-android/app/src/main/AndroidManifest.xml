@@ -19,9 +19,9 @@
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:usesCleartextTraffic="true">
 
-        <!-- Xibo player: the app's entry point, also selectable as the TV home screen. -->
+        <!-- Player: the app's entry point, also selectable as the TV home screen. -->
         <activity
-            android:name=".xibo.XiboActivity"
+            android:name=".mcast.McastActivity"
             android:screenOrientation="landscape"
             android:launchMode="singleTask"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density|locale|layoutDirection"

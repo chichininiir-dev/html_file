@@ -1,4 +1,4 @@
-package com.chichinini.tvplayer.xibo
+package com.chichinini.tvplayer.mcast
 
 import android.content.Context
 import android.os.StatFs
@@ -7,7 +7,7 @@ import java.net.Inet4Address
 import java.net.NetworkInterface
 
 /** What the status screen shows about the connection to the CMS; written by the sync thread. */
-class XiboStatus(context: Context) {
+class McastStatus(context: Context) {
     enum class State { NOT_CONFIGURED, CONNECTING, WAITING_AUTHORISATION, CONNECTED, ERROR }
 
     class ErrorEntry(val timeMs: Long, val message: String)

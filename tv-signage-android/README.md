@@ -115,7 +115,7 @@ To undo: Settings > Apps > Default apps > Home app, or uninstall the player.
 
 ## Xibo player (branch `xibo-player`)
 
-The app's entry point is now `xibo/XiboActivity`: it registers with a Xibo CMS (4.x, XMDS schema 7), keeps a
+The app's entry point is now `mcast/McastActivity`: it registers with a Xibo CMS (4.x, XMDS schema 7), keeps a
 local copy of the scheduled content and plays it, also offline. The earlier player that plays a folder from our
 own Python server is still in the code (`MainActivity`) but is no longer launchable.
 
@@ -149,7 +149,7 @@ Without typing on the TV, put them in `tv-signage-android/local.properties` (not
 
 or set them on a running device:
 
-    adb shell am start -n com.chichinini.tvplayer/.xibo.XiboActivity --es cms_url http://host --es cms_key KEY
+    adb shell am start -n com.chichinini.tvplayer/.mcast.McastActivity --es cms_url http://host --es cms_key KEY
 
 or press MENU (or OK) on the remote while the player runs: a bar with STATUS / SETTINGS / HIDE appears.
 

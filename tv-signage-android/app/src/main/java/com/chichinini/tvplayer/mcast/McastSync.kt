@@ -1,19 +1,19 @@
-package com.chichinini.tvplayer.xibo
+package com.chichinini.tvplayer.mcast
 
 import android.util.Log
 
 /** One round of talking to the CMS: register, learn the schedule, download what is missing. */
-class XiboSync(
-    private val config: XiboConfig,
-    private val library: XiboLibrary,
-    private val status: XiboStatus
+class McastSync(
+    private val config: McastConfig,
+    private val library: McastLibrary,
+    private val status: McastStatus
 ) {
     interface Listener {
         fun onStatus(message: String)
         fun onSchedule(schedule: Schedule)
         /** A file (or widget page) finished downloading; something waiting for content can retry. */
         fun onContentChanged()
-        /** The CMS asked for a screenshot ("Request Screen Shot"); answer with [XiboSync.submitScreenShot]. */
+        /** The CMS asked for a screenshot ("Request Screen Shot"); answer with [McastSync.submitScreenShot]. */
         fun onScreenShotRequested()
         /** Where to open the push channel (empty when the CMS has none configured). */
         fun onXmrSettings(address: String?, key: String?)
@@ -25,7 +25,7 @@ class XiboSync(
         val saved = library.file(SCHEDULE_FILE)
         if (!saved.isFile) return null
         return try {
-            XiboParsers.parseSchedule(saved.readText(Charsets.UTF_8), config.timezone)
+            McastParsers.parseSchedule(saved.readText(Charsets.UTF_8), config.timezone)
         } catch (e: Exception) {
             Log.w(TAG, "saved schedule unreadable: ${e.message}")
             null
@@ -43,7 +43,7 @@ class XiboSync(
         } catch (e: Exception) {
             Log.e(TAG, "sync failed", e)
             val text = "Cannot reach the CMS: ${e.message}"
-            status.state = XiboStatus.State.ERROR
+            status.state = McastStatus.State.ERROR
             status.message = text
             status.addError(text)
             listener.onStatus(text)
@@ -55,12 +55,12 @@ class XiboSync(
     }
 
     private fun sync(listener: Listener): Outcome {
-        val settings = XiboParsers.parseDisplaySettings(client.registerDisplay())
+        val settings = McastParsers.parseDisplaySettings(client.registerDisplay())
         status.lastContactMs = System.currentTimeMillis()
         if (settings.code != "READY") {
             Log.w(TAG, "display not ready: ${settings.code} ${settings.message}")
             val text = "Waiting for authorisation in the CMS (${settings.code}): ${settings.message}"
-            status.state = XiboStatus.State.WAITING_AUTHORISATION
+            status.state = McastStatus.State.WAITING_AUTHORISATION
             status.message = text
             listener.onStatus(text)
             return Outcome.NOT_READY
@@ -71,24 +71,24 @@ class XiboSync(
             Log.w(TAG, text)
             config.cmsUrl = settings.newCmsAddress
             settings.newCmsKey?.let { config.cmsKey = it }
-            status.state = XiboStatus.State.CONNECTING
+            status.state = McastStatus.State.CONNECTING
             status.message = text
             status.addError(text)
             listener.onStatus(text)
             return Outcome.NOT_READY
         }
-        status.state = XiboStatus.State.CONNECTED
+        status.state = McastStatus.State.CONNECTED
         status.message = ""
         listener.onXmrSettings(settings.xmrWebSocketAddress, settings.xmrCmsKey)
         settings.timezone?.let { config.timezone = it }
         settings.collectIntervalSec?.let { config.collectIntervalSec = it }
 
         val requiredXml = client.requiredFiles()
-        val files = XiboParsers.parseRequiredFiles(requiredXml)
-        purge(XiboParsers.parsePurgeList(requiredXml), listener)
+        val files = McastParsers.parseRequiredFiles(requiredXml)
+        purge(McastParsers.parsePurgeList(requiredXml), listener)
         val scheduleXml = client.schedule()
         library.file(SCHEDULE_FILE).writeText(scheduleXml, Charsets.UTF_8)
-        listener.onSchedule(XiboParsers.parseSchedule(scheduleXml, config.timezone))
+        listener.onSchedule(McastParsers.parseSchedule(scheduleXml, config.timezone))
 
         var failures = 0
         fun fetch(entry: RequiredFile) {
@@ -219,7 +219,7 @@ class XiboSync(
         return try {
             val layoutFile = library.file("${entry.layoutId}.xlf")
             val region = if (layoutFile.isFile) {
-                XiboParsers.parseLayout(layoutFile.readText(Charsets.UTF_8))
+                McastParsers.parseLayout(layoutFile.readText(Charsets.UTF_8))
                     .regions.firstOrNull { it.id == entry.regionId }
             } else {
                 null

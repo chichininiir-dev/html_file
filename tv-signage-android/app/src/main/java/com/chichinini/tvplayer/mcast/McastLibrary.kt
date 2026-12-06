@@ -1,4 +1,4 @@
-package com.chichinini.tvplayer.xibo
+package com.chichinini.tvplayer.mcast
 
 import android.content.Context
 import android.util.Log
@@ -10,7 +10,7 @@ import java.net.URL
 import java.security.MessageDigest
 
 /** Local copy of everything the CMS wants this display to have: layouts, media, fonts, widget pages. */
-class XiboLibrary(context: Context) {
+class McastLibrary(context: Context) {
     val dir: File = File(context.applicationContext.filesDir, "xibo_library").apply { mkdirs() }
     private val prefs = context.applicationContext.getSharedPreferences("xibo_library", Context.MODE_PRIVATE)
 

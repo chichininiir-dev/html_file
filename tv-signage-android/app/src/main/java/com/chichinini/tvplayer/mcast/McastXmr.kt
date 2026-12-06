@@ -1,4 +1,4 @@
-package com.chichinini.tvplayer.xibo
+package com.chichinini.tvplayer.mcast
 
 import android.os.Handler
 import android.os.Looper
@@ -16,8 +16,8 @@ import java.util.concurrent.TimeUnit
  * with the CMS key and its channel; from then on the CMS sends JSON actions (collectNow, screenShot...).
  * The connection is kept open and re-opened with a growing pause when it drops.
  */
-class XiboXmr(
-    private val status: XiboStatus,
+class McastXmr(
+    private val status: McastStatus,
     private val onAction: (action: String, message: JSONObject) -> Unit
 ) {
     private val client = OkHttpClient.Builder()

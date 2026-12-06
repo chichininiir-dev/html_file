@@ -1,4 +1,4 @@
-package com.chichinini.tvplayer.xibo
+package com.chichinini.tvplayer.mcast
 
 import android.os.Build
 import com.chichinini.tvplayer.BuildConfig
@@ -11,8 +11,8 @@ import javax.xml.parsers.DocumentBuilderFactory
 
 class XmdsException(message: String) : Exception(message)
 
-/** Minimal client for the Xibo CMS SOAP service (XMDS, schema version 7 = CMS 4.x players). */
-class XmdsClient(private val config: XiboConfig) {
+/** Minimal client for the CMS SOAP service (XMDS, schema version 7 = CMS 4.x players). */
+class XmdsClient(private val config: McastConfig) {
 
     fun registerDisplay(): String = call(
         "RegisterDisplay",
@@ -28,7 +28,7 @@ class XmdsClient(private val config: XiboConfig) {
             // The CMS only offers the WebSocket push channel to Android players of version code 408+.
             "xmrChannel" to config.hardwareKey,
             "xmrPubKey" to "",
-            // This is not one of Xibo's commercially licensed players.
+            // This is not one of the commercially licensed players.
             "licenceResult" to "notApplicable"
         )
     )

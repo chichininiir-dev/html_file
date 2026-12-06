@@ -1,4 +1,4 @@
-package com.chichinini.tvplayer.xibo
+package com.chichinini.tvplayer.mcast
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -128,7 +128,7 @@ internal object Ui {
 }
 
 /** Bar shown over the playing content (MENU or OK on the remote): HIDE / STATUS / SETTINGS. */
-class XiboActionBar(
+class McastActionBar(
     context: Context,
     onHide: () -> Unit,
     onStatus: () -> Unit,
@@ -150,9 +150,9 @@ class XiboActionBar(
 }
 
 /** Registration form: screen orientation, display name, CMS address and CMS key. */
-class XiboSetupScreen(
+class McastSetupScreen(
     context: Context,
-    config: XiboConfig,
+    config: McastConfig,
     private val onConnect: (name: String, url: String, key: String, report: (message: String, ok: Boolean) -> Unit) -> Unit,
     private val onOrientationChanged: () -> Unit,
     private val onClose: () -> Unit
@@ -280,11 +280,11 @@ class XiboSetupScreen(
 private val ORIENTATIONS = listOf(0, 90, 270, 180)
 
 /** Connection and playback status: CMS contact, errors, device IP address and so on. */
-class XiboStatusScreen(
+class McastStatusScreen(
     context: Context,
-    private val config: XiboConfig,
-    private val status: XiboStatus,
-    private val library: XiboLibrary,
+    private val config: McastConfig,
+    private val status: McastStatus,
+    private val library: McastLibrary,
     onCheckNow: () -> Unit,
     onSettings: () -> Unit,
     onClose: () -> Unit
@@ -343,11 +343,11 @@ class XiboStatusScreen(
 
         section("Connection")
         val (stateText, stateColor) = when (status.state) {
-            XiboStatus.State.CONNECTED -> "Connected" to Ui.GREEN
-            XiboStatus.State.WAITING_AUTHORISATION -> "Waiting for authorisation in the CMS" to Ui.ORANGE
-            XiboStatus.State.ERROR -> "Connection problem" to Ui.RED
-            XiboStatus.State.CONNECTING -> "Connecting..." to Ui.MUTED
-            XiboStatus.State.NOT_CONFIGURED -> "Not configured" to Ui.MUTED
+            McastStatus.State.CONNECTED -> "Connected" to Ui.GREEN
+            McastStatus.State.WAITING_AUTHORISATION -> "Waiting for authorisation in the CMS" to Ui.ORANGE
+            McastStatus.State.ERROR -> "Connection problem" to Ui.RED
+            McastStatus.State.CONNECTING -> "Connecting..." to Ui.MUTED
+            McastStatus.State.NOT_CONFIGURED -> "Not configured" to Ui.MUTED
         }
         val stateLine = SpannableStringBuilder("● ").append(stateText)
         stateLine.setSpan(ForegroundColorSpan(stateColor), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)

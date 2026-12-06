@@ -1,4 +1,4 @@
-package com.chichinini.tvplayer.xibo
+package com.chichinini.tvplayer.mcast
 
 import org.w3c.dom.Element
 import org.xml.sax.InputSource
@@ -73,7 +73,7 @@ data class XlfLayout(
     val regions: List<XlfRegion>
 )
 
-object XiboParsers {
+object McastParsers {
 
     private fun parse(xml: String): Element {
         val builder = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder()

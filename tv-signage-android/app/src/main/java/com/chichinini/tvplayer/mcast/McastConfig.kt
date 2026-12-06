@@ -1,4 +1,4 @@
-package com.chichinini.tvplayer.xibo
+package com.chichinini.tvplayer.mcast
 
 import android.content.Context
 import android.provider.Settings
@@ -12,7 +12,7 @@ import java.util.UUID
  * The CMS address and key default to the values in local.properties (cms.url / cms.key, not committed
  * to git); they can be changed at run time (menu key, or intent extras) and are then stored here.
  */
-class XiboConfig(context: Context) {
+class McastConfig(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences("xibo_config", Context.MODE_PRIVATE)
 

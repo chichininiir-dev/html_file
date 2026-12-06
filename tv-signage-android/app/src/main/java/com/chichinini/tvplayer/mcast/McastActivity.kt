@@ -1,4 +1,4 @@
-package com.chichinini.tvplayer.xibo
+package com.chichinini.tvplayer.mcast
 
 import android.annotation.SuppressLint
 import android.content.Intent
@@ -39,26 +39,25 @@ import java.io.File
 import java.util.concurrent.Executors
 
 /**
- * Xibo player: registers with the CMS, keeps a local copy of the content and plays the scheduled
+ * Player: registers with the CMS, keeps a local copy of the content and plays the scheduled
  * layouts (native images/videos and HTML widgets) from it, also when the network is down.
  */
-class XiboActivity : android.app.Activity() {
+class McastActivity : android.app.Activity() {
 
     private val main = Handler(Looper.getMainLooper())
     private val syncThread = HandlerThread("mcast-sync").apply { start() }
     private val syncHandler = Handler(syncThread.looper)
     private val decodeExecutor = Executors.newSingleThreadExecutor()
 
-    private lateinit var config: XiboConfig
-    private lateinit var library: XiboLibrary
-    private lateinit var sync: XiboSync
-    private lateinit var status: XiboStatus
-    private lateinit var xmr: XiboXmr
+    private lateinit var config: McastConfig
+    private lateinit var library: McastLibrary
+    private lateinit var sync: McastSync
+    private lateinit var status: McastStatus
+    private lateinit var xmr: McastXmr
 
     private lateinit var stage: FrameLayout
     private lateinit var root: FrameLayout
     private lateinit var layoutHost: FrameLayout
-    private lateinit var statusView: TextView
     private lateinit var overlayHost: FrameLayout
 
     // Start-up logo (assets/logo.png), shown in the middle of the screen until content plays.
@@ -70,7 +69,7 @@ class XiboActivity : android.app.Activity() {
 
     private enum class Overlay { NONE, BAR, STATUS, SETUP }
     private var overlay = Overlay.NONE
-    private var statusScreen: XiboStatusScreen? = null
+    private var statusScreen: McastStatusScreen? = null
 
     @Volatile private var schedule: Schedule? = null
     private var currentLayoutId: Int? = null
@@ -82,7 +81,6 @@ class XiboActivity : android.app.Activity() {
     private var shownVersion = 0
 
     private val advanceRunnable = Runnable { advance() }
-    private val hideStatus = Runnable { statusView.visibility = View.GONE }
     private val hideBar = Runnable { if (overlay == Overlay.BAR) closeOverlay() }
     private val refreshStatusScreen = object : Runnable {
         override fun run() {
@@ -97,20 +95,20 @@ class XiboActivity : android.app.Activity() {
             var delaySec = config.collectIntervalSec
             if (config.isConfigured) {
                 // While waiting for authorisation, or after an error, look again soon.
-                if (sync.run(syncListener) != XiboSync.Outcome.OK) delaySec = RETRY_SECONDS
+                if (sync.run(syncListener) != McastSync.Outcome.OK) delaySec = RETRY_SECONDS
             }
             status.nextCheckMs = System.currentTimeMillis() + delaySec * 1000L
             syncHandler.postDelayed(this, delaySec * 1000L)
         }
     }
 
-    private val syncListener = object : XiboSync.Listener {
+    private val syncListener = object : McastSync.Listener {
         override fun onStatus(message: String) {
             main.post { setStatus(message, sticky = currentLayoutId == null) }
         }
 
         override fun onSchedule(schedule: Schedule) {
-            this@XiboActivity.schedule = schedule
+            this@McastActivity.schedule = schedule
             main.post { if (currentLayoutId == null) advance() }
         }
 
@@ -137,12 +135,12 @@ class XiboActivity : android.app.Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        config = XiboConfig(this)
-        library = XiboLibrary(this)
-        status = XiboStatus(this)
-        sync = XiboSync(config, library, status)
-        xmr = XiboXmr(status) { action, message -> handleXmr(action, message) }
-        status.state = if (config.isConfigured) XiboStatus.State.CONNECTING else XiboStatus.State.NOT_CONFIGURED
+        config = McastConfig(this)
+        library = McastLibrary(this)
+        status = McastStatus(this)
+        sync = McastSync(config, library, status)
+        xmr = McastXmr(status) { action, message -> handleXmr(action, message) }
+        status.state = if (config.isConfigured) McastStatus.State.CONNECTING else McastStatus.State.NOT_CONFIGURED
         applyIntentExtras(intent)
         schedule = sync.loadSavedSchedule()
 
@@ -152,14 +150,6 @@ class XiboActivity : android.app.Activity() {
         layoutHost = FrameLayout(this)
         root.addView(layoutHost, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         buildSplash()
-        statusView = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            setBackgroundColor(0x99000000.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            setPadding(24, 12, 24, 12)
-            visibility = View.GONE
-        }
-        root.addView(statusView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START))
         overlayHost = FrameLayout(this)
         root.addView(overlayHost, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         stage.addView(root, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -171,7 +161,6 @@ class XiboActivity : android.app.Activity() {
         hideSystemBars()
 
         if (!config.isConfigured) showSetup()
-        else setStatus("Press MENU or OK on the remote for status and settings", sticky = false)
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -216,13 +205,46 @@ class XiboActivity : android.app.Activity() {
         else -> false
     }
 
+    /**
+     * With the picture turned, Android would search the next focus in the panel's own directions, so Up on the
+     * remote would move sideways. Search in the directions the viewer sees instead (inside `root`).
+     */
+    private fun moveFocusAsSeen(keyCode: Int): Boolean {
+        val direction = when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP -> View.FOCUS_UP
+            KeyEvent.KEYCODE_DPAD_DOWN -> View.FOCUS_DOWN
+            KeyEvent.KEYCODE_DPAD_LEFT -> View.FOCUS_LEFT
+            KeyEvent.KEYCODE_DPAD_RIGHT -> View.FOCUS_RIGHT
+            else -> return false
+        }
+        val focused = currentFocus
+        // Left/Right inside a text field move its cursor; leave those to the field.
+        if (focused is android.widget.EditText && (direction == View.FOCUS_LEFT || direction == View.FOCUS_RIGHT)) return false
+        val next = if (focused != null) android.view.FocusFinder.getInstance().findNextFocus(root, focused, direction) else null
+        if (next != null) {
+            next.requestFocus(direction)
+        } else if (direction == View.FOCUS_UP || direction == View.FOCUS_DOWN) {
+            (overlayHost.getChildAt(0) as? android.widget.ScrollView)?.arrowScroll(direction)
+        }
+        return true
+    }
+
     // Handled before any view (a playing WebView would otherwise swallow OK).
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (overlay != Overlay.NONE && config.orientation != 0 && moveFocusAsSeenIfDown(event)) return true
         if (overlay == Overlay.NONE && event.action == KeyEvent.ACTION_DOWN && isBarKey(event.keyCode)) {
             showActionBar()
             return true
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    private fun moveFocusAsSeenIfDown(event: KeyEvent): Boolean {
+        val isDpad = event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN ||
+            event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
+        if (!isDpad) return false
+        // Act on key-down only, but swallow the matching key-up too.
+        return if (event.action == KeyEvent.ACTION_DOWN) moveFocusAsSeen(event.keyCode) else true
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
@@ -258,7 +280,7 @@ class XiboActivity : android.app.Activity() {
 
     // ---------------------------------------------------------------- configuration
 
-    /** `adb shell am start -n <pkg>/.xibo.XiboActivity --es cms_url http://host --es cms_key KEY` */
+    /** `adb shell am start -n <pkg>/.mcast.McastActivity --es cms_url http://host --es cms_key KEY` */
     private fun applyIntentExtras(intent: Intent): Boolean {
         var changed = false
         intent.getStringExtra("cms_url")?.let { config.cmsUrl = it; changed = true }
@@ -437,7 +459,7 @@ class XiboActivity : android.app.Activity() {
     /** MENU / OK on the remote: bar with STATUS, SETTINGS and HIDE over the playing content. */
     private fun showActionBar() {
         closeOverlay()
-        val bar = XiboActionBar(
+        val bar = McastActionBar(
             this,
             onHide = { closeOverlay() },
             onStatus = { showStatusScreen() },
@@ -451,7 +473,7 @@ class XiboActivity : android.app.Activity() {
 
     private fun showStatusScreen() {
         closeOverlay()
-        val screen = XiboStatusScreen(
+        val screen = McastStatusScreen(
             this, config, status, library,
             onCheckNow = { startSyncLoop() },
             onSettings = { showSetup() },
@@ -466,7 +488,7 @@ class XiboActivity : android.app.Activity() {
 
     private fun showSetup() {
         closeOverlay()
-        val screen = XiboSetupScreen(
+        val screen = McastSetupScreen(
             this, config,
             onConnect = { name, url, key, report -> verifyConnection(name, url, key, report) },
             onOrientationChanged = { orientationChanged() },
@@ -484,7 +506,7 @@ class XiboActivity : android.app.Activity() {
         config.cmsKey = key
         syncHandler.post {
             try {
-                val settings = XiboParsers.parseDisplaySettings(XmdsClient(config).registerDisplay())
+                val settings = McastParsers.parseDisplaySettings(XmdsClient(config).registerDisplay())
                 val message = if (settings.code == "READY") {
                     "Connected. This display is authorised."
                 } else {
@@ -493,7 +515,7 @@ class XiboActivity : android.app.Activity() {
                 config.isEnrolled = true
                 main.post {
                     report(message, true)
-                    if (status.state == XiboStatus.State.NOT_CONFIGURED) status.state = XiboStatus.State.CONNECTING
+                    if (status.state == McastStatus.State.NOT_CONFIGURED) status.state = McastStatus.State.CONNECTING
                     main.postDelayed({ if (overlay == Overlay.SETUP) closeOverlay() }, 2_500)
                     startSyncLoop()
                 }
@@ -513,12 +535,9 @@ class XiboActivity : android.app.Activity() {
         if (config.isConfigured) startSyncLoop()
     }
 
-    private fun setStatus(text: String, sticky: Boolean) {
+    /** Messages go to the log and the STATUS screen only; nothing is written over the picture. */
+    private fun setStatus(text: String, @Suppress("UNUSED_PARAMETER") sticky: Boolean) {
         Log.i(TAG, text)
-        statusView.text = text
-        statusView.visibility = View.VISIBLE
-        main.removeCallbacks(hideStatus)
-        if (!sticky) main.postDelayed(hideStatus, 8_000)
     }
 
     // ---------------------------------------------------------------- choosing what to play
@@ -527,7 +546,7 @@ class XiboActivity : android.app.Activity() {
         val xlf = library.file("$layoutId.xlf")
         if (!xlf.isFile) return false
         val layout = try {
-            XiboParsers.parseLayout(xlf.readText(Charsets.UTF_8))
+            McastParsers.parseLayout(xlf.readText(Charsets.UTF_8))
         } catch (e: Exception) {
             return false
         }
@@ -536,7 +555,7 @@ class XiboActivity : android.app.Activity() {
             for (media in region.media) {
                 if (media.render == "html") {
                     needsHtml = true
-                    if (!library.file(XiboSync.resourceFileName(layoutId.toString(), region.id, media.id)).isFile) return false
+                    if (!library.file(McastSync.resourceFileName(layoutId.toString(), region.id, media.id)).isFile) return false
                     // PDF pages read their document from the library.
                     if (media.type == "pdf") {
                         val uri = media.options["uri"]
@@ -616,7 +635,7 @@ class XiboActivity : android.app.Activity() {
     private fun showLayout(layoutId: Int) {
         shownVersion = contentVersion.get()
         val layout = try {
-            XiboParsers.parseLayout(library.file("$layoutId.xlf").readText(Charsets.UTF_8))
+            McastParsers.parseLayout(library.file("$layoutId.xlf").readText(Charsets.UTF_8))
         } catch (e: Exception) {
             Log.e(TAG, "layout $layoutId unreadable", e)
             return
@@ -737,7 +756,7 @@ class XiboActivity : android.app.Activity() {
                         main.postDelayed(next, 2_000)
                         return@post
                     }
-                    val view = ImageView(this@XiboActivity).apply {
+                    val view = ImageView(this@McastActivity).apply {
                         setImageBitmap(bitmap)
                         this.scaleType = when (scaleType) {
                             "stretch" -> ImageView.ScaleType.FIT_XY
@@ -758,10 +777,10 @@ class XiboActivity : android.app.Activity() {
             val file = library.file(media.options["uri"].orEmpty())
             val loop = media.options["loop"] == "1"
             val stretch = media.options["scaleType"] == "stretch"
-            val textureView = TextureView(this@XiboActivity)
+            val textureView = TextureView(this@McastActivity)
             container.addView(textureView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER))
 
-            val exo = ExoPlayer.Builder(this@XiboActivity).build()
+            val exo = ExoPlayer.Builder(this@McastActivity).build()
             player = exo
             exo.setVideoTextureView(textureView)
             exo.volume = if (media.options["mute"] == "1") 0f else 1f
@@ -801,8 +820,8 @@ class XiboActivity : android.app.Activity() {
         @SuppressLint("SetJavaScriptEnabled")
         @Suppress("DEPRECATION")
         private fun showHtml(media: XlfMedia) {
-            val page = library.file(XiboSync.resourceFileName(layoutId.toString(), region.id, media.id))
-            val view = WebView(this@XiboActivity)
+            val page = library.file(McastSync.resourceFileName(layoutId.toString(), region.id, media.id))
+            val view = WebView(this@McastActivity)
             webView = view
             view.setBackgroundColor(Color.TRANSPARENT)
             view.isFocusable = false
@@ -826,7 +845,7 @@ class XiboActivity : android.app.Activity() {
 
         private fun showAudio(media: XlfMedia) {
             val file = library.file(media.options["uri"].orEmpty())
-            val exo = ExoPlayer.Builder(this@XiboActivity).build()
+            val exo = ExoPlayer.Builder(this@McastActivity).build()
             player = exo
             exo.volume = if (media.options["mute"] == "1") 0f else 1f
             exo.addListener(object : Player.Listener {
@@ -863,7 +882,7 @@ class XiboActivity : android.app.Activity() {
                 main.postDelayed(next, 2_000)
                 return
             }
-            val view = WebView(this@XiboActivity)
+            val view = WebView(this@McastActivity)
             webView = view
             view.isFocusable = false
             view.isFocusableInTouchMode = false
