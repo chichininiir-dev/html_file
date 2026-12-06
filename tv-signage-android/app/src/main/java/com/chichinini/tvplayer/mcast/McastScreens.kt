@@ -217,14 +217,6 @@ class McastSetupScreen(
 
         val keyHeader = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         keyHeader.addView(Ui.text(context, "CMS key", 18f), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val hide = CheckBox(context).apply {
-            text = "Hide"
-            setTextColor(Color.WHITE)
-            isChecked = true
-        }
-        keyHeader.addView(hide)
-        column.addView(keyHeader, Ui.match().apply { topMargin = Ui.dp(context, 8) })
-        column.addView(keyField, Ui.match().apply { topMargin = Ui.dp(context, 4) })
         fun applyHide(hidden: Boolean) {
             val selection = keyField.selectionEnd
             keyField.inputType = InputType.TYPE_CLASS_TEXT or
@@ -234,8 +226,17 @@ class McastSetupScreen(
                 if (hidden) android.text.method.PasswordTransformationMethod.getInstance() else null
             keyField.setSelection(selection.coerceIn(0, keyField.text.length))
         }
+        var hidden = true
+        lateinit var hide: Button
+        hide = Ui.button(context, "Show key", primary = false) {
+            hidden = !hidden
+            hide.text = if (hidden) "Show key" else "Hide key"
+            applyHide(hidden)
+        }
+        keyHeader.addView(hide)
+        column.addView(keyHeader, Ui.match().apply { topMargin = Ui.dp(context, 8) })
+        column.addView(keyField, Ui.match().apply { topMargin = Ui.dp(context, 4) })
         applyHide(true)
-        hide.setOnCheckedChangeListener { _, checked -> applyHide(checked) }
         column.addView(
             Ui.text(context, "The CMS secret key (CMS Settings > Displays) that lets this player connect.", 14f, Ui.MUTED),
             Ui.match().apply { topMargin = Ui.dp(context, 4) }
