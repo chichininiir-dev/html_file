@@ -335,27 +335,35 @@ class McastActivity : android.app.Activity() {
     }
 
     /**
-     * "Send Command" in the CMS: the command's code picks one of the player's own actions.
-     * Create the command in the CMS (Administration > Commands) with one of these codes and add it to the
-     * display profile: restart-app, collect-now, purge-all, screenshot, reboot, orientation-0/90/180/270.
+     * "Send Command" in the CMS: the command's code picks one of the player's own actions. The CMS accepts only
+     * letters in a code, so create commands (Administration > Commands) with these and add them to the display
+     * profile: restartapp, collectnow, purgeall, screenshot, reboot, landscape, portraitright, portraitleft,
+     * landscapeflipped. Case, dashes and underscores do not matter.
      */
     private fun runCommand(rawCode: String) {
-        val code = rawCode.trim().lowercase().replace('_', '-').replace(' ', '-')
+        val code = rawCode.lowercase().filter { it.isLetterOrDigit() }
         status.lastCommandOk = true
         when (code) {
-            "restart", "restart-app", "restartapp" -> main.post { restartApp() }
-            "collect", "collect-now" -> startSyncLoop()
-            "purge", "purge-all", "clear-cache" -> purgeAllAndResync()
-            "screenshot", "screen-shot" -> main.post { captureScreenShot() }
-            "orientation-0", "orientation-90", "orientation-180", "orientation-270" -> main.post {
-                config.orientation = code.substringAfter("orientation-").toInt()
-                orientationChanged()
-            }
+            "restart", "restartapp" -> main.post { restartApp() }
+            "collect", "collectnow" -> startSyncLoop()
+            "purge", "purgeall", "clearcache" -> purgeAllAndResync()
+            "screenshot" -> main.post { captureScreenShot() }
+            "landscape", "orientation0" -> setOrientationFromCms(0)
+            "portraitright", "orientation90" -> setOrientationFromCms(90)
+            "landscapeflipped", "orientation180" -> setOrientationFromCms(180)
+            "portraitleft", "orientation270" -> setOrientationFromCms(270)
             "reboot" -> Thread { tryReboot() }.start()
             else -> {
                 status.lastCommandOk = false
-                status.addError("Unknown command code '$rawCode'. Known: restart-app, collect-now, purge-all, screenshot, reboot, orientation-0/90/180/270")
+                status.addError("Unknown command code '$rawCode'. Known: restartapp, collectnow, purgeall, screenshot, reboot, landscape, portraitright, portraitleft, landscapeflipped")
             }
+        }
+    }
+
+    private fun setOrientationFromCms(degrees: Int) {
+        main.post {
+            config.orientation = degrees
+            orientationChanged()
         }
     }
 
