@@ -43,7 +43,7 @@ tasks.register('generateIcons') {
         plate(640, 360, 0.80d, new File(iconRes, 'drawable-xhdpi/banner.png'))
     }
 }
-preBuild.dependsOn 'generateIcons'
+tasks.matching { it.name == 'preBuild' }.configureEach { dependsOn 'generateIcons' }
 
 android {
     namespace 'com.chichinini.tvplayer'
