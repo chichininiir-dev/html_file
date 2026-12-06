@@ -215,8 +215,7 @@ class McastSetupScreen(
         addField("Display name", nameField, "Required. This is the name shown in the CMS.")
         addField("CMS address", urlField, "Address you open the CMS with in a browser, for example http://192.168.1.10")
 
-        val keyHeader = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        keyHeader.addView(Ui.text(context, "CMS key", 18f), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        column.addView(Ui.text(context, "CMS key", 18f), Ui.match().apply { topMargin = Ui.dp(context, 8) })
         fun applyHide(hidden: Boolean) {
             val selection = keyField.selectionEnd
             keyField.inputType = InputType.TYPE_CLASS_TEXT or
@@ -233,8 +232,9 @@ class McastSetupScreen(
             hide.text = if (hidden) "Show key" else "Hide key"
             applyHide(hidden)
         }
-        keyHeader.addView(hide)
-        column.addView(keyHeader, Ui.match().apply { topMargin = Ui.dp(context, 8) })
+        // Full-width and in the same column as the fields, so Up/Down on the remote always reach it.
+        hide.isFocusable = true
+        column.addView(hide, Ui.match().apply { topMargin = Ui.dp(context, 4) })
         column.addView(keyField, Ui.match().apply { topMargin = Ui.dp(context, 4) })
         applyHide(true)
         column.addView(
