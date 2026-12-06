@@ -13,6 +13,38 @@ if (localPropsFile.exists()) {
     localPropsFile.withInputStream { localProps.load(it) }
 }
 
+// App icon and TV banner are generated at build time from app/src/main/assets/icon.png
+// (falls back to logomeno.png). Replace that file and rebuild to change the icon.
+def iconRes = layout.buildDirectory.dir('generated/iconRes').get().asFile
+tasks.register('generateIcons') {
+    def assets = file('src/main/assets')
+    inputs.files(fileTree(assets) { include 'icon.png', 'logomeno.png' })
+    outputs.dir(iconRes)
+    doLast {
+        def srcFile = new File(assets, 'icon.png').exists() ? new File(assets, 'icon.png') : new File(assets, 'logomeno.png')
+        def logo = javax.imageio.ImageIO.read(srcFile)
+        def plate = { int w, int h, double fill, File out ->
+            def img = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_RGB)
+            def g = img.createGraphics()
+            g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BICUBIC)
+            g.setRenderingHint(java.awt.RenderingHints.KEY_RENDERING, java.awt.RenderingHints.VALUE_RENDER_QUALITY)
+            g.setColor(java.awt.Color.WHITE)
+            g.fillRect(0, 0, w, h)
+            double scale = Math.min(w * fill / logo.width, h * fill / logo.height)
+            int dw = Math.max(1, (int) (logo.width * scale)), dh = Math.max(1, (int) (logo.height * scale))
+            g.drawImage(logo, (int) ((w - dw) / 2), (int) ((h - dh) / 2), dw, dh, null)
+            g.dispose()
+            out.parentFile.mkdirs()
+            javax.imageio.ImageIO.write(img, 'png', out)
+        }
+        [mdpi: 48, hdpi: 72, xhdpi: 96, xxhdpi: 144, xxxhdpi: 192].each { name, size ->
+            plate(size, size, 0.86d, new File(iconRes, "mipmap-${name}/ic_launcher.png"))
+        }
+        plate(640, 360, 0.80d, new File(iconRes, 'drawable-xhdpi/banner.png'))
+    }
+}
+preBuild.dependsOn 'generateIcons'
+
 android {
     namespace 'com.chichinini.tvplayer'
     compileSdk 35
@@ -27,6 +59,10 @@ android {
         buildConfigField 'String', 'DEFAULT_CMS_URL', "\"${localProps.getProperty('cms.url', '')}\""
         buildConfigField 'String', 'DEFAULT_CMS_KEY', "\"${localProps.getProperty('cms.key', '')}\""
         buildConfigField 'String', 'SETTINGS_PASSWORD', "\"${localProps.getProperty('password', '')}\""
+    }
+
+    sourceSets {
+        main.res.srcDir iconRes
     }
 
     buildFeatures {

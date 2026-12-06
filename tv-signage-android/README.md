@@ -180,10 +180,8 @@ Log tags: `MCAST_SYNC`, `MCAST_PLAYER`, `MCAST_XMR`.
 ## Icons, menu logo, password, advanced settings (0.10.0)
 
 - **Menu logo:** `app/src/main/assets/logomeno.png` (transparent PNG; falls back to `logo.png` when missing). Start-up logo stays `logo.png`.
-- **App icon (app list) and TV banner:** generated from `app/src/main/assets/icon.png` (falls back to `logomeno.png`). Files:
-  `app/src/main/res/mipmap-*/ic_launcher.png` and `app/src/main/res/drawable-xhdpi/banner.png` (640x360).
-  To change them: replace `logomeno.png` (or any PNG) and run `python tools/make_icons.py [file.png]` (needs `pip install pillow`),
-  or simply overwrite those PNG files by hand.
+- **App icon (app list) and TV banner:** built automatically at every build from `app/src/main/assets/icon.png`
+  (falls back to `logomeno.png`). Replace `icon.png` (square, transparent or not, 512 px or larger) and rebuild; nothing else to do.
 - **Settings password:** `password=12345` in `local.properties`. The first run (not registered yet) opens Settings without a password;
   afterwards MENU > SETTINGS and STATUS > SETTINGS ask for it. An empty/missing password disables the prompt.
 - **Advanced settings** (bottom of Settings): MAC address read from the TV (used for Wake on LAN), launcher (HOME) role on/off,
