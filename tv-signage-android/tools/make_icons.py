@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds the launcher icon and the TV banner from the logo.
 
-Source (replace it to change the icon):  app/src/main/assets/logomeno.png
+Source (replace it to change the icon):  app/src/main/assets/icon.png (falls back to logomeno.png)
 Outputs (committed, overwritten by this script):
   app/src/main/res/mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher.png   (app list icon)
   app/src/main/res/drawable-xhdpi/banner.png                                  (Android TV home banner, 640x360)
@@ -12,7 +12,10 @@ import os, sys
 from PIL import Image
 
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-src = sys.argv[1] if len(sys.argv) > 1 else os.path.join(root, "app/src/main/assets/logomeno.png")
+assets = os.path.join(root, "app/src/main/assets")
+src = sys.argv[1] if len(sys.argv) > 1 else os.path.join(assets, "icon.png")
+if not os.path.exists(src):
+    src = os.path.join(assets, "logomeno.png")
 res = os.path.join(root, "app/src/main/res")
 logo = Image.open(src).convert("RGBA")
 bbox = logo.getbbox()

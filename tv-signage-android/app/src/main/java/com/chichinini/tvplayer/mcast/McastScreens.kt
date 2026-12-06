@@ -226,9 +226,13 @@ class McastSetupScreen(
         column.addView(keyHeader, Ui.match().apply { topMargin = Ui.dp(context, 8) })
         column.addView(keyField, Ui.match().apply { topMargin = Ui.dp(context, 4) })
         fun applyHide(hidden: Boolean) {
+            val selection = keyField.selectionEnd
             keyField.inputType = InputType.TYPE_CLASS_TEXT or
                 (if (hidden) InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)
-            keyField.setSingleLine()
+            // setSingleLine/inputType replace the transformation, so set the masking explicitly.
+            keyField.transformationMethod =
+                if (hidden) android.text.method.PasswordTransformationMethod.getInstance() else null
+            keyField.setSelection(selection.coerceIn(0, keyField.text.length))
         }
         applyHide(true)
         hide.setOnCheckedChangeListener { _, checked -> applyHide(checked) }
