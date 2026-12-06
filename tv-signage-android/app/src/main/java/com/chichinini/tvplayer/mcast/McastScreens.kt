@@ -310,6 +310,10 @@ class McastSetupScreen(
             Ui.text(context, "Player version ${BuildConfig.VERSION_NAME}  |  Hardware key ${config.hardwareKey}", 14f, Ui.MUTED),
             Ui.match().apply { topMargin = Ui.dp(context, 24) }
         )
+        column.addView(
+            Ui.text(context, "Created by Rouhallah Ahmadniya", 14f, Ui.MUTED),
+            Ui.match().apply { topMargin = Ui.dp(context, 4) }
+        )
     }
 
     private fun submit() {
@@ -462,6 +466,7 @@ class McastStatusScreen(
         row("MAC address (Wake on LAN)", if (mac == "00:00:00:00:00:00") "hidden by Android; type it in Settings" else mac)
         row("Android", "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.MANUFACTURER} ${Build.MODEL}")
         row("Player version", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+        row("Created by", "Rouhallah Ahmadniya")
         row("Orientation", when (config.orientation) {
             90 -> "vertical, top to the right"
             180 -> "horizontal, upside down"
