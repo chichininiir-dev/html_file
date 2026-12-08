@@ -47,6 +47,14 @@ class McastConfig(context: Context) {
         get() = (prefs.getString("cms_url", null) ?: BuildConfig.DEFAULT_CMS_URL).trim().trimEnd('/')
         set(value) = prefs.edit().putString("cms_url", value.trim().trimEnd('/')).apply()
 
+    /**
+     * Folder with version.json and the APK for in-app updates. Empty = "<CMS address>/player".
+     * Default can be set with update.url in local.properties.
+     */
+    var updateUrl: String
+        get() = (prefs.getString("update_url", null) ?: BuildConfig.DEFAULT_UPDATE_URL).trim().trimEnd('/')
+        set(value) = prefs.edit().putString("update_url", value.trim().trimEnd('/')).apply()
+
     var cmsKey: String
         get() = (prefs.getString("cms_key", null) ?: BuildConfig.DEFAULT_CMS_KEY).trim()
         set(value) = prefs.edit().putString("cms_key", value.trim()).apply()

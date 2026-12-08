@@ -175,6 +175,7 @@ class McastSetupScreen(
     private val nameField = Ui.field(context, "Display name", config.displayName)
     private val urlField = Ui.field(context, "http://cms-address", config.cmsUrl)
     private val keyField = Ui.field(context, "CMS key", config.cmsKey)
+    private val updateField = Ui.field(context, "Default: <CMS address>/player", config.updateUrl)
     private val result = Ui.text(context, "", 16f, Ui.MUTED)
     private val connect: Button
     val firstField: View get() = orientationButton
@@ -297,6 +298,63 @@ class McastSetupScreen(
             },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Ui.dp(context, 4) }
         )
+
+        // ---- In-app update
+        column.addView(Ui.text(context, "App update", 18f), Ui.match().apply { topMargin = Ui.dp(context, 12) })
+        val updater = McastUpdater(context, config)
+        column.addView(updateField, Ui.match().apply { topMargin = Ui.dp(context, 4) })
+        column.addView(
+            Ui.text(context, "Update address (optional): folder on a web server that holds version.json and the APK. Leave empty to use <CMS address>/player, which follows the CMS address automatically.", 14f, Ui.MUTED),
+            Ui.match().apply { topMargin = Ui.dp(context, 4) }
+        )
+        val updateStatus = Ui.text(
+            context,
+            if (updater.hasUpdate()) "Update available: ${updater.availableName}" else updater.lastResult.ifBlank { "Player ${BuildConfig.VERSION_NAME}" },
+            16f, if (updater.hasUpdate()) Ui.ORANGE else Ui.MUTED
+        )
+        lateinit var updateButton: Button
+        var pending: McastUpdater.Info? = null
+        fun say(text: String, color: Int = Ui.MUTED) = post { updateStatus.text = text; updateStatus.setTextColor(color) }
+        fun offer(info: McastUpdater.Info) {
+            pending = info
+            post { updateButton.text = "Download and install ${info.versionName}"; updateButton.isEnabled = true }
+        }
+        updateButton = Ui.button(context, if (updater.hasUpdate()) "Check for updates (${updater.availableName} found earlier)" else "Check for updates", primary = false) {
+            config.updateUrl = updateField.text.toString()
+            updateButton.isEnabled = false
+            val info = pending
+            Thread {
+                try {
+                    if (info == null) {
+                        say("Checking ${updater.baseUrl()} ...")
+                        val found = updater.check()
+                        if (found.versionCode > BuildConfig.VERSION_CODE) {
+                            say("Update available: ${found.versionName} (this player: ${BuildConfig.VERSION_NAME})", Ui.ORANGE)
+                            offer(found)
+                        } else {
+                            say("Up to date (${BuildConfig.VERSION_NAME}).", Ui.GREEN)
+                            post { updateButton.isEnabled = true }
+                        }
+                    } else {
+                        if (!updater.ensureInstallPermission()) {
+                            say("Allow \"Install unknown apps\" for MCAST in the screen that opened, come back and press the button again.", Ui.ORANGE)
+                            post { updateButton.isEnabled = true }
+                            return@Thread
+                        }
+                        val file = updater.download(info) { pct -> say(if (pct >= 0) "Downloading... $pct %" else "Downloading...") }
+                        say("Downloaded. Starting the installer...")
+                        updater.install(file)
+                        say("Confirm the installation with the remote.", Ui.ORANGE)
+                        post { updateButton.isEnabled = true }
+                    }
+                } catch (e: Exception) {
+                    say("Update failed: ${e.message}", Ui.RED)
+                    post { updateButton.isEnabled = true }
+                }
+            }.start()
+        }
+        column.addView(updateButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Ui.dp(context, 4) })
+        column.addView(updateStatus, Ui.match().apply { topMargin = Ui.dp(context, 4) })
 
         column.addView(result, Ui.match().apply { topMargin = Ui.dp(context, 16) })
 
@@ -466,6 +524,8 @@ class McastStatusScreen(
         row("MAC address (Wake on LAN)", if (mac == "00:00:00:00:00:00") "hidden by Android; type it in Settings" else mac)
         row("Android", "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.MANUFACTURER} ${Build.MODEL}")
         row("Player version", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+        val upd = McastUpdater(rows.context, config)
+        row("Update", if (upd.hasUpdate()) "${upd.availableName} available (Settings > App update)" else if (upd.lastCheckMs > 0L) "up to date, checked ${ago(upd.lastCheckMs)}" else "not checked yet")
         row("Created by", "Rouhallah Ahmadniya")
         row("Orientation", when (config.orientation) {
             90 -> "vertical, top to the right"

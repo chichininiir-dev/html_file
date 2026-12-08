@@ -110,8 +110,22 @@ class McastActivity : android.app.Activity() {
                 // While waiting for authorisation, or after an error, look again soon.
                 if (sync.run(syncListener) != McastSync.Outcome.OK) delaySec = RETRY_SECONDS
             }
+            checkForUpdate()
             status.nextCheckMs = System.currentTimeMillis() + delaySec * 1000L
             syncHandler.postDelayed(this, delaySec * 1000L)
+        }
+    }
+
+    private val updater by lazy { McastUpdater(this, config) }
+
+    /** Looks for a newer player at most every 6 hours; only records it (installing is done in Settings). */
+    private fun checkForUpdate() {
+        if (System.currentTimeMillis() - updater.lastCheckMs < 6 * 3_600_000L) return
+        try {
+            updater.check()
+        } catch (e: Exception) {
+            updater.markChecked()
+            Log.i(TAG, "update check: ${e.message}")
         }
     }
 

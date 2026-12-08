@@ -193,3 +193,35 @@ Log tags: `MCAST_SYNC`, `MCAST_PLAYER`, `MCAST_XMR`.
 "Overlay Layout" events in the CMS Schedule are shown above the playing layout (every active overlay with all its files
 downloaded; checked every 15 s and after each sync). Make the overlay layout with small regions and publish it;
 the layout background is not drawn, only its regions.
+
+
+## In-app update (1.2)
+
+Settings > Advanced settings > **App update**: "Check for updates" reads `version.json` from the update folder,
+and if it is newer than the installed player, "Download and install" fetches the APK and opens Android's
+installer. The remote must confirm once on each TV (Android does not allow silent installs for normal apps);
+the first time, Android also asks to allow "Install unknown apps" for MCAST. The player checks by itself every
+6 hours and the STATUS screen shows "Update ... available".
+
+**Update folder.** By default `<CMS address>/player` (e.g. `http://172.29.80.22/player/`), so moving the system
+to another server needs no change in the app: the TVs follow the CMS address. To use another place, type it in
+the "Update address" field on the TV, or set `update.url=http://host/folder` in `local.properties` before building.
+
+**Publishing a new version** (on the server, in the update folder):
+
+```
+player/version.json   {"versionCode": 17, "versionName": "1.3", "apk": "mcast.apk"}
+player/mcast.apk      the new app-debug.apk (renamed)
+```
+
+`versionCode` must be higher than the installed one (`versionCode` in `app/build.gradle`). The APK must be signed
+with the same key as the installed one (debug builds from the same PC are). `apk` may also be a full http(s) address.
+
+**Serving the folder with the nginx container** (`cms-nginx`): create `/root/xibo-docker/player/`, mount it
+(`- ./player:/var/www/player:ro` under the nginx service volumes) and add to `nginx.conf/default.conf` inside `server { }`:
+
+```
+location /player/ { alias /var/www/player/; autoindex off; }
+```
+
+then `docker compose up -d nginx`. Test: `curl http://SERVER/player/version.json`.
