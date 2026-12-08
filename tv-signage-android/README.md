@@ -187,3 +187,9 @@ Log tags: `MCAST_SYNC`, `MCAST_PLAYER`, `MCAST_XMR`.
 - **Advanced settings** (bottom of Settings): MAC address read from the TV (used for Wake on LAN), launcher (HOME) role on/off,
   "Choose home app" and "Open TV settings" buttons.
 - The reboot command needs root (`su`); on non-rooted TVs it reports an error in STATUS.
+
+## Overlay layouts (1.1)
+
+"Overlay Layout" events in the CMS Schedule are shown above the playing layout (every active overlay with all its files
+downloaded; checked every 15 s and after each sync). Make the overlay layout with small regions and publish it;
+the layout background is not drawn, only its regions.

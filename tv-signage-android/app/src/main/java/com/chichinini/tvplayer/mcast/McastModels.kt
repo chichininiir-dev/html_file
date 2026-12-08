@@ -33,7 +33,9 @@ data class ScheduledLayout(
 data class Schedule(
     val layouts: List<ScheduledLayout>,
     val defaultLayoutId: Int?,
-    val defaultDurationSec: Int
+    val defaultDurationSec: Int,
+    /** "Overlay Layout" events: layouts shown on top of whatever is playing. */
+    val overlays: List<ScheduledLayout> = emptyList()
 )
 
 data class DisplaySettings(
@@ -148,6 +150,7 @@ object McastParsers {
             try { format.parse(text)?.time ?: fallback } catch (e: Exception) { fallback }
 
         val layouts = ArrayList<ScheduledLayout>()
+        val overlays = ArrayList<ScheduledLayout>()
         var defaultId: Int? = null
         var defaultDuration = 10
         for (el in parse(xml).kids()) {
@@ -164,13 +167,28 @@ object McastParsers {
                         )
                     )
                 }
+                "overlays" -> {
+                    for (item in el.kids()) {
+                        if (item.name() != "overlay") continue
+                        val id = item.attr("file").toIntOrNull() ?: continue
+                        overlays.add(
+                            ScheduledLayout(
+                                layoutId = id,
+                                fromMillis = time(item.attr("fromdt"), 0L),
+                                toMillis = time(item.attr("todt"), Long.MAX_VALUE),
+                                priority = item.attr("priority").toIntOrNull() ?: 0,
+                                durationSec = item.attr("duration").toIntOrNull()?.takeIf { it > 0 } ?: 10
+                            )
+                        )
+                    }
+                }
                 "default" -> {
                     defaultId = el.attr("file").toIntOrNull()
                     defaultDuration = el.attr("duration").toIntOrNull()?.takeIf { it > 0 } ?: 10
                 }
             }
         }
-        return Schedule(layouts, defaultId, defaultDuration)
+        return Schedule(layouts, defaultId, defaultDuration, overlays)
     }
 
     fun parseLayout(xml: String): XlfLayout {

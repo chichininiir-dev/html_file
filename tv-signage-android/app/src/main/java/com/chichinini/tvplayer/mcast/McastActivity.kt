@@ -59,6 +59,7 @@ class McastActivity : android.app.Activity() {
     private lateinit var stage: FrameLayout
     private lateinit var root: FrameLayout
     private lateinit var layoutHost: FrameLayout
+    private lateinit var overlayLayer: FrameLayout
     private lateinit var overlayHost: FrameLayout
 
     // Start-up logo (assets/logo.png), shown in the middle of the screen until content plays.
@@ -76,6 +77,17 @@ class McastActivity : android.app.Activity() {
     private var currentLayoutId: Int? = null
     private var regionPlayers: List<RegionPlayer> = emptyList()
     private var started = false
+
+    // "Overlay Layout" events: layouts drawn above the playing layout.
+    private var overlayPlayers: List<RegionPlayer> = emptyList()
+    private var shownOverlayIds: List<Int> = emptyList()
+    private var shownOverlayVersion = -1
+    private val overlayTick = object : Runnable {
+        override fun run() {
+            updateOverlays()
+            main.postDelayed(this, 15_000)
+        }
+    }
 
     /** Bumped whenever a file or widget page changed on disk, so a playing layout is rebuilt to show it. */
     private val contentVersion = java.util.concurrent.atomic.AtomicInteger(0)
@@ -110,12 +122,18 @@ class McastActivity : android.app.Activity() {
 
         override fun onSchedule(schedule: Schedule) {
             this@McastActivity.schedule = schedule
-            main.post { if (currentLayoutId == null) advance() }
+            main.post {
+                if (currentLayoutId == null) advance()
+                updateOverlays()
+            }
         }
 
         override fun onContentChanged() {
             contentVersion.incrementAndGet()
-            main.post { if (currentLayoutId == null) advance() }
+            main.post {
+                if (currentLayoutId == null) advance()
+                updateOverlays()
+            }
         }
 
         override fun onScreenShotRequested() {
@@ -153,6 +171,8 @@ class McastActivity : android.app.Activity() {
         root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         layoutHost = FrameLayout(this)
         root.addView(layoutHost, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        overlayLayer = FrameLayout(this)
+        root.addView(overlayLayer, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         buildSplash()
         overlayHost = FrameLayout(this)
         root.addView(overlayHost, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -177,6 +197,8 @@ class McastActivity : android.app.Activity() {
         super.onStart()
         started = true
         advance()
+        main.removeCallbacks(overlayTick)
+        main.post(overlayTick)
         // Check the CMS right away every time the app comes to the front (also after first start).
         if (config.isConfigured) startSyncLoop()
     }
@@ -184,6 +206,8 @@ class McastActivity : android.app.Activity() {
     override fun onStop() {
         started = false
         main.removeCallbacks(advanceRunnable)
+        main.removeCallbacks(overlayTick)
+        tearDownOverlays()
         tearDownLayout()
         super.onStop()
     }
@@ -194,6 +218,7 @@ class McastActivity : android.app.Activity() {
         syncThread.quitSafely()
         decodeExecutor.shutdownNow()
         main.removeCallbacksAndMessages(null)
+        tearDownOverlays()
         tearDownLayout()
         super.onDestroy()
     }
@@ -445,6 +470,7 @@ class McastActivity : android.app.Activity() {
         applyOrientation()
         contentVersion.incrementAndGet()
         if (currentLayoutId != null) advance()
+        updateOverlays()
     }
 
     // ---------------------------------------------------------------- start-up logo
@@ -718,6 +744,60 @@ class McastActivity : android.app.Activity() {
         }
         // A single scheduled layout keeps looping inside its regions without being rebuilt.
         main.postDelayed(advanceRunnable, seconds.coerceAtLeast(3) * 1000L)
+    }
+
+    // ---------------------------------------------------------------- overlay layouts
+
+    private fun tearDownOverlays() {
+        overlayPlayers.forEach { it.stop() }
+        overlayPlayers = emptyList()
+        shownOverlayIds = emptyList()
+        overlayLayer.removeAllViews()
+    }
+
+    /** Shows the scheduled "Overlay Layout" events that are active now and have all their files; removes the rest. */
+    private fun updateOverlays() {
+        if (!started) return
+        val current = schedule
+        val now = System.currentTimeMillis()
+        val wanted = if (current == null) emptyList() else current.overlays
+            .filter { now in it.fromMillis..it.toMillis }
+            .sortedBy { it.priority }
+            .map { it.layoutId }
+            .distinct()
+            .filter { isLayoutReady(it) }
+        if (wanted == shownOverlayIds && shownOverlayVersion == contentVersion.get()) return
+        tearDownOverlays()
+        shownOverlayVersion = contentVersion.get()
+        shownOverlayIds = wanted
+        val (screenW, screenH) = logicalSize()
+        val players = ArrayList<RegionPlayer>()
+        for (layoutId in wanted) {
+            val layout = try {
+                McastParsers.parseLayout(library.file("$layoutId.xlf").readText(Charsets.UTF_8))
+            } catch (e: Exception) {
+                Log.e(TAG, "overlay layout $layoutId unreadable", e)
+                continue
+            }
+            val scale = minOf(screenW.toFloat() / layout.width, screenH.toFloat() / layout.height)
+            val offsetX = ((screenW - layout.width * scale) / 2f).toInt()
+            val offsetY = ((screenH - layout.height * scale) / 2f).toInt()
+            for (region in layout.regions) {
+                if (region.media.isEmpty()) continue
+                val container = FrameLayout(this)
+                container.clipChildren = true
+                val width = (region.width * scale).toInt().coerceAtLeast(1)
+                val height = (region.height * scale).toInt().coerceAtLeast(1)
+                val params = FrameLayout.LayoutParams(width, height)
+                params.leftMargin = offsetX + (region.left * scale).toInt()
+                params.topMargin = offsetY + (region.top * scale).toInt()
+                overlayLayer.addView(container, params)
+                players.add(RegionPlayer(layoutId, region, container, width, height))
+            }
+        }
+        overlayPlayers = players
+        players.forEach { it.start() }
+        if (wanted.isNotEmpty()) Log.i(TAG, "overlay layouts shown: $wanted")
     }
 
     // ---------------------------------------------------------------- showing a layout
